@@ -9,6 +9,7 @@ export function validateNfa({ states = [], transitions = [], alphabet = [] }) {
       code: 'INVALID_START_STATE_COUNT',
       message: `NFA must have exactly one start state (found ${startStates.length}).`,
       count: startStates.length,
+      field: 'startState',
     });
   }
 
@@ -18,6 +19,10 @@ export function validateNfa({ states = [], transitions = [], alphabet = [] }) {
         code: 'DISCONNECTED_TRANSITION',
         message: `Transition ${transition.id} must be connected at both ends.`,
         transitionId: transition.id,
+        endpoints: [
+          !transition.from ? 'from' : null,
+          !transition.to ? 'to' : null,
+        ].filter(Boolean),
       });
       return;
     }
@@ -26,6 +31,10 @@ export function validateNfa({ states = [], transitions = [], alphabet = [] }) {
         code: 'UNKNOWN_TRANSITION_STATE',
         message: `Transition ${transition.id} references a state that does not exist.`,
         transitionId: transition.id,
+        endpoints: [
+          !stateIds.has(transition.from) ? 'from' : null,
+          !stateIds.has(transition.to) ? 'to' : null,
+        ].filter(Boolean),
       });
       return;
     }
@@ -50,4 +59,3 @@ export function validateNfa({ states = [], transitions = [], alphabet = [] }) {
 
   return { valid: errors.length === 0, errors };
 }
-

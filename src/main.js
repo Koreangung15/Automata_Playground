@@ -20,16 +20,51 @@ import {
   formatSymbols,
   parseAlphabet,
 } from './dfa-symbols.js';
-import { validateDfa, validateDfaInput } from './dfa-validation.js';
-import { createDfaExecution, stepDfaExecution } from './dfa-engine.js';
-import { validateNfa } from './nfa-validation.js';
-import { createNfaExecution, stepNfaExecution } from './nfa-engine.js';
-import { epsilonSymbol, validateEnfa } from './enfa-validation.js';
-import { createEnfaExecution, stepEnfaExecution } from './enfa-engine.js';
-import { validatePda, pdaEpsilon } from './pda-validation.js';
-import { createPdaExecution, stepPdaExecution } from './pda-engine.js';
+import { validateDfaInput } from './dfa-validation.js';
+import { epsilonSymbol } from './enfa-validation.js';
+import { pdaEpsilon } from './pda-validation.js';
 import { getAlphabetSymbolRemovalImpact, removeAlphabetSymbolFromEditorState } from './alphabet-editor.js';
 import { getPdaStackAlphabetSymbolRemovalImpact, removePdaStackAlphabetSymbol } from './pda-editor.js';
+import {
+  getTmTapeSymbolRemovalImpact,
+  removeTmTapeSymbol,
+} from './tm-editor.js';
+import {
+  createAutomatonExecution,
+  stepAutomatonExecution,
+  supportsAutomatonRuntime,
+  validateAutomaton,
+} from './automaton-runtime.js';
+import {
+  captureExecutionSession,
+  restoreExecutionSession,
+} from './execution-session.js';
+import {
+  copyPresentationFrame,
+  copyTransitionFrame,
+  createInitialPresentation,
+  createStepPresentationFrames,
+  formatExecutionStartLog,
+  formatPdaLimitReasons,
+  formatTmConfigurationTex,
+  getTmComputationPresentation,
+  getActiveStateIds,
+  toStackViewerConfigurations,
+} from './execution-presentation.js';
+import {
+  collectValidationHighlights,
+  createValidationHighlights,
+  getOperationKey,
+  hasOperationError,
+  hasOperationFieldError,
+  hasOperationWarning,
+  hasMissingTransitionError,
+  hasTransitionEndpointError,
+  hasTransitionFieldError,
+  hasTransitionSymbolHighlight,
+  isValidationHighlightVisible,
+  resetValidationHighlights,
+} from './validation-highlights.js';
 import {
   clamp,
   getCubicPoint,
@@ -48,6 +83,19 @@ import {
 } from './graph-model.js';
 import { createSvgElement, renderMathLabel } from './svg-utils.js';
 import { createAppMarkup } from './app-template.js';
+import { renderFormalDefinition } from './formal-definition.js';
+import { createActivityPanel } from './activity-panel.js';
+import { setupColumnLayout } from './column-layout.js';
+import {
+  createPdaOperationPanel,
+  formatPdaOperation,
+  formatPdaOperations,
+} from './pda-operation-panel.js';
+import {
+  createTmOperationPanel,
+  formatTmOperation,
+  formatTmOperations,
+} from './tm-operation-panel.js';
 
 const state = createInitialEditorState();
 const editorHistory = createEditorHistory(state);
@@ -70,6 +118,7 @@ const activityAcceptButton = document.querySelector('#activity-accept');
 const runnerInput = document.querySelector('#runner-input');
 const runLogText = document.querySelector('#run-log-text');
 const inputProgress = document.querySelector('#input-progress');
+const tmConfiguration = document.querySelector('#tm-configuration');
 const dfaDefinition = document.querySelector('#dfa-definition');
 const mathJaxStatus = document.querySelector('#mathjax-status');
 const definitionType = document.querySelector('#definition-type');
@@ -82,118 +131,35 @@ const previousStepButton = document.querySelector('#previous-step');
 const stackEditorSection = document.querySelector('#stack-editor-section');
 const stackAlphabetInput = document.querySelector('#stack-alphabet-input');
 const initialStackSymbolInput = document.querySelector('#initial-stack-symbol-input');
+const tapeEditorSection = document.querySelector('#tape-editor-section');
+const tapeAlphabetInput = document.querySelector('#tape-alphabet-input');
+const blankSymbolInput = document.querySelector('#blank-symbol-input');
 const pdaStackViewer = document.querySelector('#pda-stack-viewer');
 const pdaStackConfigurations = document.querySelector('#pda-stack-configurations');
 const pdaStackViewerStatus = document.querySelector('#pda-stack-viewer-status');
+const tmTapeViewer = document.querySelector('#tm-tape-viewer');
+const tmTapeCells = document.querySelector('#tm-tape-cells');
+const tmTapeViewerStatus = document.querySelector('#tm-tape-viewer-status');
+const tmComputedOutput = document.querySelector('#tm-computed-output');
 const executionResult = document.querySelector('#execution-result');
 const workspace = document.querySelector('.workspace');
-let activePdaPushInput = null;
-let currentActivityMessage = 'Canvas ready.';
-let currentActivityType = 'info';
+const activity = createActivityPanel({
+  panel: activityPanel,
+  titleElement: activityTitle,
+  messageElement: activityMessage,
+  detailsElement: activityDetails,
+  impactList: activityImpactList,
+  actionsElement: activityActions,
+  cancelButton: activityCancelButton,
+  acceptButton: activityAcceptButton,
+});
+setupColumnLayout(workspace);
 
 function setExecutionResult(status, text) {
   executionResult.className = `execution-result is-${status}`;
   executionResult.querySelector('strong').textContent = text;
 }
 
-const columnDefaults = { elements: 320, rightSidebar: 380 };
-const columnMinimums = { elements: 260, rightSidebar: 300 };
-const columnMaximums = { elements: 480, rightSidebar: 560 };
-const columnWidths = loadColumnWidths();
-
-function clampColumnWidth(name, value) {
-  return Math.max(columnMinimums[name], Math.min(columnMaximums[name], value));
-}
-
-function loadColumnWidths() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('automata-column-widths') ?? '{}');
-    const savedRightSidebar = Number(saved.rightSidebar) ||
-      ((Number(saved.animation) || 0) + (Number(saved.definition) || 0)) ||
-      columnDefaults.rightSidebar;
-    return Object.fromEntries(Object.keys(columnDefaults).map((name) => [
-      name,
-      clampColumnWidth(name, name === 'rightSidebar' ? savedRightSidebar : (Number(saved[name]) || columnDefaults[name])),
-    ]));
-  } catch {
-    return { ...columnDefaults };
-  }
-}
-
-function fitColumnWidthsToWorkspace() {
-  const available = Math.max(0, workspace.clientWidth - 18 - 320);
-  let overflow = columnWidths.elements + columnWidths.rightSidebar - available;
-  ['rightSidebar', 'elements'].forEach((name) => {
-    if (overflow <= 0) return;
-    const reduction = Math.min(overflow, columnWidths[name] - columnMinimums[name]);
-    columnWidths[name] -= reduction;
-    overflow -= reduction;
-  });
-}
-
-function applyColumnWidths(save = false) {
-  fitColumnWidthsToWorkspace();
-  workspace.style.setProperty('--elements-width', `${columnWidths.elements}px`);
-  workspace.style.setProperty('--right-sidebar-width', `${columnWidths.rightSidebar}px`);
-  if (save) {
-    try { localStorage.setItem('automata-column-widths', JSON.stringify(columnWidths)); } catch { /* storage is optional */ }
-  }
-}
-
-function resizeColumns(kind, delta, initial) {
-  if (kind === 'elements') {
-    columnWidths.elements = clampColumnWidth('elements', initial.elements + delta);
-  } else if (kind === 'rightSidebar') {
-    columnWidths.rightSidebar = clampColumnWidth('rightSidebar', initial.rightSidebar - delta);
-  }
-  applyColumnWidths();
-}
-
-document.querySelectorAll('.column-resizer').forEach((resizer) => {
-  resizer.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
-    // preventDefault below suppresses the browser's normal focus transfer, so
-    // focus the separator explicitly for subsequent keyboard resizing.
-    resizer.focus({ preventScroll: true });
-    const initial = { ...columnWidths };
-    const startX = event.clientX;
-    resizer.setPointerCapture(event.pointerId);
-    resizer.classList.add('is-resizing');
-    document.body.classList.add('is-column-resizing');
-    const move = (moveEvent) => resizeColumns(resizer.dataset.resizer, moveEvent.clientX - startX, initial);
-    const finish = () => {
-      resizer.classList.remove('is-resizing');
-      document.body.classList.remove('is-column-resizing');
-      resizer.removeEventListener('pointermove', move);
-      applyColumnWidths(true);
-    };
-    resizer.addEventListener('pointermove', move);
-    resizer.addEventListener('pointerup', finish, { once: true });
-    resizer.addEventListener('pointercancel', finish, { once: true });
-    event.preventDefault();
-  });
-  resizer.addEventListener('dblclick', () => {
-    const name = resizer.dataset.resizer;
-    columnWidths[name] = columnDefaults[name];
-    applyColumnWidths(true);
-  });
-  resizer.addEventListener('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'].includes(event.key)) return;
-    event.preventDefault();
-    const name = resizer.dataset.resizer;
-    if (event.key === 'Enter') return resizer.dispatchEvent(new MouseEvent('dblclick'));
-    const initial = { ...columnWidths };
-    const step = event.shiftKey ? 50 : 10;
-    const delta = event.key === 'ArrowLeft' ? -step
-      : event.key === 'ArrowRight' ? step
-        : event.key === 'Home' ? -10000 : 10000;
-    resizeColumns(name, delta, initial);
-    applyColumnWidths(true);
-  });
-});
-
-window.addEventListener('resize', () => applyColumnWidths());
-applyColumnWidths();
 const execution = {
   session: null,
   timerId: null,
@@ -204,18 +170,47 @@ const execution = {
   stateFrameIds: null,
   pendingFrames: [],
 };
-const validationHighlights = {
-  stateIds: new Set(),
-  transitionIds: new Set(),
-  transitionSymbols: new Set(),
-  inputIndices: new Set(),
-};
-let validationHighlightsSuspended = false;
+const validationHighlights = createValidationHighlights();
 const deleteImpactHighlights = {
   stateIds: new Set(),
   transitionIds: new Set(),
-  pdaOperationKeys: new Set(),
+  operationKeys: new Set(),
+  inputSymbols: new Set(),
+  tapeSymbols: new Set(),
+  fieldNames: new Set(),
 };
+const pdaOperationPanel = createPdaOperationPanel({
+  root: contextMenu,
+  getEditorState: () => state,
+  getTransitionId: () =>
+    state.contextTarget?.type === 'transition'
+      ? state.contextTarget.id
+      : null,
+  onChange: () => applyContextMenu(),
+  highlights: {
+    isVisible: isValidationHighlightsVisible,
+    isDeleteImpact: isOperationDeleteImpact,
+    isOperationError: isOperationValidationError,
+    isOperationWarning: isOperationValidationWarning,
+    isFieldError: isOperationFieldValidationError,
+  },
+});
+const tmOperationPanel = createTmOperationPanel({
+  root: contextMenu,
+  getEditorState: () => state,
+  getTransitionId: () =>
+    state.contextTarget?.type === 'transition'
+      ? state.contextTarget.id
+      : null,
+  onChange: () => applyContextMenu(),
+  highlights: {
+    isVisible: isValidationHighlightsVisible,
+    isDeleteImpact: isOperationDeleteImpact,
+    isOperationError: isOperationValidationError,
+    isFieldError: isOperationFieldValidationError,
+    isTransitionFieldError: isTransitionFieldValidationError,
+  },
+});
 
 function renderStackEditor() {
   const isPda = state.selectedType === 'PDA';
@@ -246,6 +241,137 @@ function renderStackEditor() {
     initialStackSymbolInput.appendChild(option);
   });
 }
+
+function renderTapeEditor() {
+  const isTm = state.selectedType === 'TM';
+  tapeEditorSection.hidden = !isTm;
+  if (!isTm) return;
+
+  const chips = document.querySelector('#tape-alphabet-chips');
+  chips.innerHTML = '';
+  (state.tapeAlphabet ?? []).forEach((symbol) => {
+    const chip = document.createElement('span');
+    chip.className = 'alphabet-chip';
+    chip.dataset.tapeSymbol = symbol;
+    const text = document.createElement('span');
+    text.textContent = symbol;
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'alphabet-chip-remove tape-alphabet-chip-remove';
+    removeButton.setAttribute('aria-label', `Remove tape symbol ${symbol}`);
+    removeButton.textContent = '×';
+    removeButton.addEventListener('click', () => removeTapeAlphabetSymbol(symbol));
+    chip.append(text, removeButton);
+    chips.appendChild(chip);
+  });
+
+  blankSymbolInput.innerHTML = '';
+  const availableBlankSymbols = (state.tapeAlphabet ?? [])
+    .filter((symbol) => !state.alphabet.includes(symbol));
+  if (!state.blankSymbol ||
+      !availableBlankSymbols.includes(state.blankSymbol)) {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Select blank symbol';
+    placeholder.selected = true;
+    placeholder.disabled = true;
+    blankSymbolInput.appendChild(placeholder);
+  }
+  availableBlankSymbols
+    .forEach((symbol) => {
+      const option = document.createElement('option');
+      option.value = symbol;
+      option.textContent = symbol;
+      option.selected = symbol === state.blankSymbol;
+      blankSymbolInput.appendChild(option);
+    });
+}
+
+function showTapeAlphabetError(message) {
+  const error = document.querySelector('#tape-alphabet-error');
+  error.textContent = message;
+  error.hidden = !message;
+  document.querySelector('#tape-alphabet-editor')
+    .classList.toggle('has-error', Boolean(message));
+}
+
+function addTapeAlphabetSymbol(value) {
+  if (isEditorLocked()) return;
+  const result = parseAlphabet(value);
+  if (result.errors.length > 0) {
+    showTapeAlphabetError(result.errors[0]);
+    return;
+  }
+  const symbols = result.symbols.filter(
+    (symbol) => !state.tapeAlphabet.includes(symbol),
+  );
+  if (symbols.length === 0) {
+    showTapeAlphabetError('이미 등록된 테이프 기호입니다.');
+    return;
+  }
+  state.tapeAlphabet.push(...symbols);
+  if (!state.blankSymbol) {
+    state.blankSymbol = symbols.find(
+      (symbol) => !state.alphabet.includes(symbol),
+    ) ?? '';
+  }
+  tapeAlphabetInput.value = '';
+  showTapeAlphabetError('');
+  recordEditorHistory();
+  render();
+}
+
+async function removeTapeAlphabetSymbol(symbol) {
+  if (isEditorLocked() || !symbol) return;
+  const impact = getTmTapeSymbolRemovalImpact(state, symbol);
+  const hasImpact = impact.removesInputSymbol ||
+    impact.replacesBlankSymbol ||
+    impact.tapeOperations.length > 0;
+  if (hasImpact && !await confirmTapeAlphabetRemoval(symbol, impact)) {
+    return;
+  }
+
+  clearValidationHighlights();
+  const { removedOperations } = removeTmTapeSymbol(state, symbol);
+  showTapeAlphabetError('');
+  recordEditorHistory();
+  renderAlphabetEditor();
+  render();
+  syncAlphabetDependentUi();
+  setHelp(
+    removedOperations > 0
+      ? `Removed tape symbol ${symbol} and ${removedOperations} affected tape operation${removedOperations === 1 ? '' : 's'}.`
+      : `Removed tape symbol ${symbol}.`,
+    'warning',
+  );
+}
+
+document.querySelector('#tape-alphabet-editor').addEventListener('click', (event) => {
+  if (!event.target.closest('.tape-alphabet-chip-remove')) {
+    tapeAlphabetInput.focus();
+  }
+});
+tapeAlphabetInput.addEventListener('input', () => showTapeAlphabetError(''));
+tapeAlphabetInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ',') {
+    event.preventDefault();
+    addTapeAlphabetSymbol(tapeAlphabetInput.value);
+  } else if (event.key === 'Backspace' && tapeAlphabetInput.value === '') {
+    event.preventDefault();
+    removeTapeAlphabetSymbol(state.tapeAlphabet.at(-1));
+  }
+});
+tapeAlphabetInput.addEventListener('blur', () => {
+  if (tapeAlphabetInput.value.trim()) {
+    addTapeAlphabetSymbol(tapeAlphabetInput.value);
+  }
+});
+blankSymbolInput.addEventListener('change', () => {
+  state.blankSymbol = blankSymbolInput.value;
+  showTapeAlphabetError('');
+  recordEditorHistory();
+  render();
+});
 
 function renderPdaStackViewer(configurations = null, status = 'Initial configuration') {
   const isPda = state.selectedType === 'PDA';
@@ -284,6 +410,132 @@ function renderPdaStackViewer(configurations = null, status = 'Initial configura
     card.append(label, stackBody);
     pdaStackConfigurations.appendChild(card);
   });
+}
+
+function renderTmTapeViewer(session = null) {
+  const isTm = state.selectedType === 'TM';
+  tmTapeViewer.hidden = !isTm;
+  if (!isTm) return;
+
+  const headPosition = session?.headPosition ?? 0;
+  const tape = session?.tape ?? new Map(
+    Array.from(runnerInput.value)
+      .map((symbol, position) => [position, symbol])
+      .filter(([, symbol]) => symbol !== state.blankSymbol),
+  );
+  const blank = state.blankSymbol || '□';
+  tmTapeViewerStatus.textContent = `Head at ${headPosition}`;
+  const hasComputationResult = Boolean(
+    session?.status === 'completed' && session.accepted,
+  );
+  tmComputedOutput.hidden = !hasComputationResult;
+  tmComputedOutput.classList.toggle(
+    'is-invalid',
+    session?.computationStatus === 'invalid-output',
+  );
+  tmComputedOutput.querySelector('span').textContent =
+    session?.computationStatus === 'invalid-output'
+      ? 'Computation'
+      : 'Computed output';
+  tmComputedOutput.querySelector('strong').textContent =
+    session?.computationStatus === 'computed'
+      ? session.computedOutput || 'ε'
+      : session?.computationStatus === 'invalid-output'
+        ? 'Non-computable'
+        : '';
+  tmTapeCells.innerHTML = '';
+
+  const occupiedPositions = [...tape.keys()];
+  const contentStart = occupiedPositions.length > 0
+    ? Math.min(headPosition, ...occupiedPositions)
+    : headPosition;
+  const contentEnd = occupiedPositions.length > 0
+    ? Math.max(headPosition, ...occupiedPositions)
+    : headPosition;
+  const minimumCellCount = 11;
+  const contentCellCount = contentEnd - contentStart + 1;
+  const paddingCellCount = Math.max(10, minimumCellCount - contentCellCount);
+  const leftPadding = Math.floor(paddingCellCount / 2);
+  const rightPadding = paddingCellCount - leftPadding;
+  const firstVisiblePosition = contentStart - leftPadding;
+  const lastVisiblePosition = contentEnd + rightPadding;
+
+  tmTapeCells.style.setProperty(
+    '--tm-tape-cell-count',
+    String(lastVisiblePosition - firstVisiblePosition + 1),
+  );
+
+  for (
+    let position = firstVisiblePosition;
+    position <= lastVisiblePosition;
+    position += 1
+  ) {
+    const cell = document.createElement('div');
+    cell.className = [
+      'tm-tape-cell',
+      position === headPosition ? 'is-head' : '',
+      isValidationHighlightsVisible() &&
+      validationHighlights.inputIndices.has(position)
+        ? 'is-validation-error'
+        : '',
+    ].filter(Boolean).join(' ');
+    const index = document.createElement('span');
+    index.className = 'tm-tape-index';
+    index.textContent = String(position);
+    const symbol = document.createElement('strong');
+    symbol.className = 'tm-tape-symbol';
+    symbol.textContent = tape.get(position) ?? blank;
+    const head = document.createElement('span');
+    head.className = 'tm-tape-head';
+    head.textContent = position === headPosition ? '▲' : '';
+    cell.append(index, symbol, head);
+    tmTapeCells.appendChild(cell);
+  }
+
+  const focusCell =
+    tmTapeCells.querySelector('.tm-tape-cell.is-validation-error') ??
+    tmTapeCells.querySelector('.tm-tape-cell.is-head');
+  if (focusCell) {
+    const tapeBounds = tmTapeCells.getBoundingClientRect();
+    const focusBounds = focusCell.getBoundingClientRect();
+    const focusCenterWithinTape =
+      tmTapeCells.scrollLeft +
+      focusBounds.left -
+      tapeBounds.left +
+      focusBounds.width / 2;
+    const centeredScrollPosition =
+      focusCenterWithinTape - tmTapeCells.clientWidth / 2;
+    tmTapeCells.scrollLeft = Math.max(0, centeredScrollPosition);
+  }
+}
+
+function renderTmExecutionConfiguration(session = null) {
+  const isTm = state.selectedType === 'TM';
+  inputProgress.hidden = isTm;
+  tmConfiguration.hidden = !isTm;
+  if (!isTm) return;
+
+  const visibleSession = session ?? {
+    tm: state,
+    currentStateId: state.states.find(({ isStart }) => isStart)?.id ?? '',
+    headPosition: 0,
+    tape: new Map(
+      Array.from(runnerInput.value)
+        .map((symbol, position) => [position, symbol])
+        .filter(([, symbol]) => symbol !== state.blankSymbol),
+    ),
+  };
+  window.MathJax?.typesetClear?.([tmConfiguration]);
+  tmConfiguration.textContent = formatTmConfigurationTex(
+    visibleSession,
+    getStateLabel,
+  );
+  const typesetting = window.MathJax?.typesetPromise?.([tmConfiguration]);
+  typesetting?.then(() => {
+    tmConfiguration
+      .querySelectorAll('mjx-container[tabindex], mjx-container [tabindex]')
+      .forEach((element) => element.removeAttribute('tabindex'));
+  }).catch(() => {});
 }
 
 function showStackAlphabetError(message) {
@@ -353,6 +605,9 @@ document.addEventListener('pointerdown', dismissTransitionHandlesOnOtherEvent, t
 document.addEventListener('click', dismissTransitionHandlesOnOtherEvent, true);
 document.addEventListener('keydown', handleHistoryShortcut);
 window.addEventListener('mathjax-ready', renderDfaDefinition);
+window.addEventListener('mathjax-ready', () => {
+  renderTmExecutionConfiguration(execution.session);
+});
 
 // Global listeners only coordinate gestures. Each gesture keeps its own
 // transient snapshot in editor state and updates the smallest possible layer.
@@ -371,6 +626,8 @@ document.querySelector('#automata-type').addEventListener('change', (event) => {
   state.alphabet = example.alphabet;
   state.stackAlphabet = example.stackAlphabet;
   state.initialStackSymbol = example.initialStackSymbol;
+  state.tapeAlphabet = example.tapeAlphabet;
+  state.blankSymbol = example.blankSymbol;
   state.states = example.states;
   state.transitions = example.transitions;
   state.viewport = example.viewport;
@@ -380,6 +637,7 @@ document.querySelector('#automata-type').addEventListener('change', (event) => {
   document.querySelector('#canvas-type').textContent = state.selectedType;
   renderAlphabetEditor();
   renderStackEditor();
+  renderTapeEditor();
   render();
   requestAnimationFrame(() => fitViewportToBoard(false));
   renderInputProgress(Array.from(runnerInput.value), 0);
@@ -438,12 +696,22 @@ function addAlphabetSymbol(value) {
     showAlphabetError('이미 등록된 기호입니다.');
     return;
   }
+  if (state.selectedType === 'TM' && newSymbols.includes(state.blankSymbol)) {
+    showAlphabetError('Blank symbol은 input alphabet에 추가할 수 없습니다.');
+    return;
+  }
 
   state.alphabet.push(...newSymbols);
+  if (state.selectedType === 'TM') {
+    newSymbols.forEach((symbol) => {
+      if (!state.tapeAlphabet.includes(symbol)) state.tapeAlphabet.push(symbol);
+    });
+  }
   recordEditorHistory();
   alphabetSymbolInput.value = '';
   showAlphabetError('');
   renderAlphabetEditor();
+  renderTapeEditor();
   renderEdges();
   syncAlphabetDependentUi();
   setHelp(`Alphabet updated: ${formatSymbols(state.alphabet)}.`, 'success');
@@ -485,7 +753,8 @@ async function confirmAlphabetRemoval(symbol, { transitionSymbols, stackOperatio
     transitionIds: [
       ...transitionSymbols.map(({ transitionId }) => transitionId),
     ],
-    pdaOperations: stackOperations,
+    operationImpacts: stackOperations,
+    inputSymbols: [symbol],
   });
 }
 
@@ -495,7 +764,34 @@ async function confirmStackAlphabetRemoval(symbol, affectedOperations) {
     message: 'This will remove affected stack operations. Transitions will stay.',
     items: affectedOperations.map(({ transitionId, operationIndex, operation }) =>
       formatPdaImpactItem(transitionId, operationIndex, operation, 'Remove stack operation')),
-    pdaOperations: affectedOperations,
+    operationImpacts: affectedOperations,
+  });
+}
+
+async function confirmTapeAlphabetRemoval(symbol, impact) {
+  return confirmRemovalWithHighlights({
+    title: `Remove tape symbol "${symbol}"?`,
+    message: 'This will apply the listed dependent changes. Transitions will stay.',
+    items: [
+      ...(impact.removesInputSymbol ? [{
+        target: 'Input alphabet Σ',
+        detail: `Remove input symbol "${symbol}"`,
+      }] : []),
+      ...(impact.replacesBlankSymbol ? [{
+        target: 'Blank symbol B',
+        detail: 'Clear blank symbol; select a new blank before running the TM',
+      }] : []),
+      ...impact.tapeOperations.map(
+        ({ transitionId, operationIndex, operation }) => ({
+          target: formatTransitionReference(state, transitionId),
+          detail: `Remove tape operation ${operationIndex + 1}: ${formatTmOperation(operation)}`,
+        }),
+      ),
+    ],
+    operationImpacts: impact.tapeOperations,
+    inputSymbols: impact.removesInputSymbol ? [symbol] : [],
+    tapeSymbols: [symbol],
+    fieldNames: impact.replacesBlankSymbol ? ['blankSymbol'] : [],
   });
 }
 
@@ -516,83 +812,35 @@ async function confirmRemovalWithHighlights({
   items,
   stateIds = [],
   transitionIds = [],
-  pdaOperations = [],
+  operationImpacts = [],
+  inputSymbols = [],
+  tapeSymbols = [],
+  fieldNames = [],
 }) {
   clearDeleteImpactHighlights();
-  validationHighlightsSuspended = true;
+  validationHighlights.suspended = true;
   new Set(stateIds).forEach((id) => deleteImpactHighlights.stateIds.add(id));
   new Set(transitionIds).forEach((id) => deleteImpactHighlights.transitionIds.add(id));
-  pdaOperations.forEach(({ transitionId, operationIndex }) => {
-    deleteImpactHighlights.pdaOperationKeys.add(getPdaOperationKey(transitionId, operationIndex));
+  operationImpacts.forEach(({ transitionId, operationIndex }) => {
+    deleteImpactHighlights.operationKeys.add(getOperationKey(transitionId, operationIndex));
   });
+  inputSymbols.forEach((symbol) => deleteImpactHighlights.inputSymbols.add(symbol));
+  tapeSymbols.forEach((symbol) => deleteImpactHighlights.tapeSymbols.add(symbol));
+  fieldNames.forEach((field) => deleteImpactHighlights.fieldNames.add(field));
   renderHighlightLayers();
+  renderDeleteImpactFieldHighlights();
 
-  const confirmed = await showConfirmDialog({ title, message, items });
+  const confirmed = await activity.showConfirm({ title, message, items });
 
   clearDeleteImpactHighlights();
-  validationHighlightsSuspended = false;
+  validationHighlights.suspended = false;
   renderHighlightLayers();
+  renderDeleteImpactFieldHighlights();
   if (!confirmed) {
     setHelp('Action canceled. No changes were made.');
   }
 
   return confirmed;
-}
-
-function showConfirmDialog({ title, message, items }) {
-  activityPanel.className = 'activity-panel is-action';
-  activityTitle.textContent = title;
-  activityMessage.textContent = message;
-  activityDetails.hidden = items.length === 0;
-  activityDetails.open = false;
-  activityDetails.querySelector('summary').textContent =
-    `Show affected item${items.length === 1 ? '' : 's'} (${items.length})`;
-  activityImpactList.innerHTML = '';
-  items.forEach((item) => activityImpactList.appendChild(createActivityImpactItem(item)));
-  activityActions.hidden = false;
-  activityCancelButton.focus();
-
-  return new Promise((resolve) => {
-    let finished = false;
-    const finish = (confirmed) => {
-      if (finished) return;
-      finished = true;
-      activityCancelButton.removeEventListener('click', cancel);
-      activityAcceptButton.removeEventListener('click', accept);
-      document.removeEventListener('keydown', keyCancel, true);
-      document.removeEventListener('pointerdown', pointerCancel, true);
-      resetActivityPanel();
-      resolve(confirmed);
-    };
-    const cancel = () => finish(false);
-    const accept = () => finish(true);
-    const pointerCancel = (event) => {
-      if (!activityPanel.contains(event.target)) finish(false);
-    };
-    const keyCancel = (event) => {
-      if (event.key === 'Escape' || !activityPanel.contains(event.target)) finish(false);
-    };
-
-    activityCancelButton.addEventListener('click', cancel);
-    activityAcceptButton.addEventListener('click', accept);
-    document.addEventListener('keydown', keyCancel, true);
-    document.addEventListener('pointerdown', pointerCancel, true);
-  });
-}
-
-function createActivityImpactItem(item) {
-  const listItem = document.createElement('li');
-  if (typeof item === 'string') {
-    listItem.textContent = item;
-    return listItem;
-  }
-
-  const target = document.createElement('strong');
-  target.textContent = item.target;
-  const detail = document.createElement('span');
-  detail.textContent = item.detail;
-  listItem.append(target, detail);
-  return listItem;
 }
 
 function renderAlphabetEditor() {
@@ -602,6 +850,7 @@ function renderAlphabetEditor() {
   state.alphabet.forEach((symbol) => {
     const chip = document.createElement('span');
     chip.className = 'alphabet-chip';
+    chip.dataset.inputSymbol = symbol;
 
     const text = document.createElement('span');
     text.textContent = symbol;
@@ -730,6 +979,10 @@ document.querySelector('#stop-dfa').addEventListener('click', () => {
   clearExecutionVisuals();
   renderInputProgress(Array.from(runnerInput.value), 0, null);
   if (state.selectedType === 'PDA') renderPdaStackViewer();
+  if (state.selectedType === 'TM') {
+    renderTmTapeViewer();
+    renderTmExecutionConfiguration();
+  }
   runLogText.textContent = 'Execution stopped.';
   setExecutionResult('ready', 'Stopped');
   updateExecutionControls();
@@ -748,6 +1001,10 @@ runnerInput.addEventListener('input', () => {
   clearExecutionVisuals();
   renderInputProgress(Array.from(runnerInput.value), 0);
   if (state.selectedType === 'PDA') renderPdaStackViewer();
+  if (state.selectedType === 'TM') {
+    renderTmTapeViewer();
+    renderTmExecutionConfiguration();
+  }
   runLogText.textContent = 'Input changed. Ready to validate.';
   setExecutionResult('ready', 'Ready');
 });
@@ -764,18 +1021,18 @@ function prepareExecution() {
   clearExecutionVisuals();
   updateExecutionControls();
 
-  if (!['DFA', 'NFA', 'ENFA', 'PDA'].includes(state.selectedType)) {
+  if (!supportsAutomatonRuntime(state.selectedType)) {
     runLogText.textContent = `${state.selectedType} execution is not implemented yet.`;
     setExecutionResult('unknown', 'Unavailable');
     return false;
   }
 
-  const automatonResult = validateSelectedAutomaton();
+  const automatonResult = validateAutomaton(state.selectedType, state);
   const inputResult = validateDfaInput(runnerInput.value, state.alphabet);
   const errors = [...automatonResult.errors, ...inputResult.errors];
 
   if (errors.length > 0) {
-    applyValidationHighlights(errors, inputResult.symbols);
+    applyValidationHighlights(errors, inputResult.symbols, automatonResult.warnings);
     runLogText.textContent = errors
       .map((error, index) => `${index + 1}. ${error.message}`)
       .join('\n');
@@ -784,22 +1041,37 @@ function prepareExecution() {
     return false;
   }
 
-  clearValidationHighlights();
-  execution.session = createSelectedExecution(inputResult.symbols);
+  applyValidationHighlights([], inputResult.symbols, automatonResult.warnings);
+  execution.session = createAutomatonExecution(
+    state.selectedType,
+    state,
+    inputResult.symbols,
+  );
   execution.steps = [];
   execution.phase = 'state';
   execution.transitionFrame = null;
-  execution.stateFrameIds = state.selectedType === 'ENFA'
-    ? [execution.session.initialStateId]
-    : getActiveStateIds(execution.session);
-  execution.pendingFrames = createInitialPresentationFrames(execution.session);
-  execution.log = [formatExecutionStartLog(execution.session, execution.stateFrameIds)];
+  const initialPresentation = createInitialPresentation(
+    state.selectedType,
+    execution.session,
+    getStateLabel,
+  );
+  execution.stateFrameIds = initialPresentation.stateFrameIds;
+  execution.pendingFrames = initialPresentation.frames;
+  execution.log = [formatExecutionStartLog(
+    state.selectedType,
+    execution.session,
+    execution.stateFrameIds,
+    getStateLabel,
+  )];
   (automatonResult.warnings ?? []).forEach(({ message }) => execution.log.push(`Warning: ${message}`));
   setEditorLocked(true);
   setExecutionResult('running', 'Running');
   renderExecutionState();
   if (state.selectedType === 'PDA') {
-    renderPdaStackViewer(toStackViewerConfigurations(execution.session.configurations), '1 active configuration');
+    renderPdaStackViewer(
+      toStackViewerConfigurations(execution.session.configurations, getStateLabel),
+      '1 active configuration',
+    );
   }
   setHelp(`${state.selectedType} execution started.`, 'info');
   updateExecutionControls();
@@ -821,8 +1093,14 @@ function advanceExecution() {
 
   if (execution.pendingFrames.length === 0 && session.status === 'running') {
     const symbolIndex = session.inputIndex;
-    const result = stepSelectedExecution(session);
-    execution.pendingFrames.push(...createStepPresentationFrames(result, symbolIndex));
+    const result = stepAutomatonExecution(state.selectedType, session);
+    execution.pendingFrames.push(...createStepPresentationFrames({
+      type: state.selectedType,
+      result,
+      symbolIndex,
+      session,
+      getStateLabel,
+    }));
   }
 
   const frame = execution.pendingFrames.shift();
@@ -839,192 +1117,6 @@ function canAdvanceExecutionFrame() {
   );
 }
 
-function createInitialPresentationFrames(session) {
-  if (state.selectedType !== 'ENFA') return [];
-  const closureStateIds = [...session.currentStateIds];
-  const transitionIds = [...session.initialClosureTransitionIds];
-  if (transitionIds.length === 0) {
-    execution.stateFrameIds = closureStateIds;
-    return [];
-  }
-  return [
-    createTransitionPresentationFrame([session.initialStateId], transitionIds, null, 'epsilon'),
-    {
-      phase: 'state',
-      stateIds: closureStateIds,
-      logMessage: formatEpsilonClosureLog(
-        [session.initialStateId],
-        closureStateIds,
-        transitionIds,
-      ),
-    },
-  ];
-}
-
-function createStepPresentationFrames(result, symbolIndex) {
-  if (state.selectedType === 'PDA') return createPdaPresentationFrames(result);
-  if (result.symbol === undefined) {
-    return [{
-      phase: 'state',
-      stateIds: getActiveStateIds(execution.session),
-      finalize: result.status !== 'running',
-    }];
-  }
-
-  if (state.selectedType !== 'ENFA') {
-    const fromStateIds = result.fromStateIds ?? [result.fromStateId].filter(Boolean);
-    const toStateIds = result.toStateIds ?? [result.toStateId].filter(Boolean);
-    const transitionIds = result.transitionIds ?? [result.transitionId].filter(Boolean);
-    return [
-      createTransitionPresentationFrame(fromStateIds, transitionIds, symbolIndex, 'input'),
-      {
-        phase: 'state',
-        stateIds: toStateIds,
-        logMessage: formatInputStepLog({
-          symbol: result.symbol,
-          symbolIndex,
-          fromStateIds,
-          toStateIds,
-          transitionIds,
-        }),
-        finalize: result.status !== 'running',
-      },
-    ];
-  }
-
-  const frames = [
-    createTransitionPresentationFrame(
-      result.fromStateIds,
-      result.symbolTransitionIds,
-      symbolIndex,
-      'input',
-    ),
-    {
-      phase: 'state',
-      stateIds: result.moveStateIds,
-      logMessage: formatInputStepLog({
-        symbol: result.symbol,
-        symbolIndex,
-        fromStateIds: result.fromStateIds,
-        toStateIds: result.moveStateIds,
-        transitionIds: result.symbolTransitionIds,
-      }),
-    },
-  ];
-  if (result.epsilonTransitionIds.length > 0) {
-    frames.push(createTransitionPresentationFrame(
-      result.moveStateIds,
-      result.epsilonTransitionIds,
-      null,
-      'epsilon',
-    ));
-  }
-  frames.push({
-    phase: 'state',
-    stateIds: result.toStateIds,
-    logMessage: formatEpsilonClosureLog(
-      result.moveStateIds,
-      result.toStateIds,
-      result.epsilonTransitionIds,
-    ),
-    finalize: result.status !== 'running',
-  });
-  return frames;
-}
-
-function createPdaPresentationFrames(result) {
-  if (result.moves.length === 0) {
-    return [{
-      phase: 'state',
-      stateIds: result.toStateIds,
-      configurations: result.configurations,
-      logMessage: result.workPending
-        ? 'Exploration continues in the next frame (work budget reached).'
-        : result.configurations.length > 0
-        ? `Configuration: ${result.configurations.map(formatPdaConfiguration).join(', ')}.`
-        : 'No reachable configuration remains.',
-      finalize: result.status !== 'running',
-    }];
-  }
-  const allEpsilon = result.moves.every(({ operation }) => operation.input === pdaEpsilon);
-  const consumedInputIndices = [...new Set(
-    result.moves
-      .filter(({ operation }) => operation.input !== pdaEpsilon)
-      .map(({ from }) => from.inputIndex),
-  )];
-  return [
-    createTransitionPresentationFrame(
-      result.fromStateIds,
-      result.transitionIds,
-      consumedInputIndices,
-      allEpsilon ? 'epsilon' : 'input',
-    ),
-    {
-      phase: 'state',
-      stateIds: result.toStateIds,
-      configurations: result.configurations,
-      logMessage: result.moves.map(formatPdaMove).join('\n'),
-      finalize: result.status !== 'running',
-    },
-  ];
-}
-
-function formatExecutionStartLog(session, stateIds = getActiveStateIds(session)) {
-  const input = session.inputSymbols.join('') || pdaEpsilon;
-  if (state.selectedType === 'PDA') {
-    return `Start: ${formatPdaConfiguration(session.configurations[0])}`;
-  }
-  return `Start: ${formatExecutionStates(stateIds)} | input "${input}"`;
-}
-
-function formatInputStepLog({ symbol, symbolIndex, fromStateIds, toStateIds }) {
-  const stepLabel = Number.isInteger(symbolIndex)
-    ? `Step ${symbolIndex + 1}`
-    : 'Step';
-  return [
-    `${stepLabel}: "${symbol}"`,
-    `${formatExecutionStates(fromStateIds)} -> ${formatExecutionStates(toStateIds)}`,
-  ].filter(Boolean).join(' | ');
-}
-
-function formatEpsilonClosureLog(fromStateIds, toStateIds) {
-  return [
-    'ε-closure',
-    `${formatExecutionStates(fromStateIds)} -> ${formatExecutionStates(toStateIds)}`,
-  ].filter(Boolean).join(' | ');
-}
-
-function formatPdaOperationForLog({ input, pop, push }) {
-  return `${input}, ${pop}->${push || pdaEpsilon}`;
-}
-
-function formatPdaMove({ operation, from, to }) {
-  return [
-    `${formatPdaConfiguration(from)} -> ${formatPdaConfiguration(to)}`,
-    formatPdaOperationForLog(operation),
-  ].join(' | ');
-}
-
-function formatPdaConfiguration(configuration) {
-  const remainingInput = execution.session?.inputSymbols.slice(configuration.inputIndex).join('') || pdaEpsilon;
-  const stack = configuration.stack.join('') || pdaEpsilon;
-  return `(${getStateLabel(configuration.stateId)}, ${remainingInput}, ${stack})`;
-}
-
-function toStackViewerConfigurations(configurations = []) {
-  return configurations.map(({ stateId, stack }) => ({ stateLabel: getStateLabel(stateId), stack }));
-}
-
-function createTransitionPresentationFrame(stateIds, transitionIds, symbolIndex, kind) {
-  return {
-    phase: 'transition',
-    stateIds: [...stateIds],
-    transitionIds: [...transitionIds],
-    symbolIndex,
-    kind,
-  };
-}
-
 function applyPresentationFrame(frame) {
   execution.phase = frame.phase;
   execution.stateFrameIds = frame.phase === 'state' ? [...frame.stateIds] : null;
@@ -1039,7 +1131,7 @@ function applyPresentationFrame(frame) {
   if (state.selectedType === 'PDA' && frame.configurations) {
     const count = frame.configurations.length;
     renderPdaStackViewer(
-      toStackViewerConfigurations(frame.configurations),
+      toStackViewerConfigurations(frame.configurations, getStateLabel),
       `${count} active configuration${count === 1 ? '' : 's'}`,
     );
   }
@@ -1047,25 +1139,32 @@ function applyPresentationFrame(frame) {
   if (frame.finalize) finishExecutionPresentation();
 }
 
-function copyPresentationFrame(frame) {
-  return {
-    ...frame,
-    stateIds: [...frame.stateIds],
-    ...(frame.transitionIds ? { transitionIds: [...frame.transitionIds] } : {}),
-    ...(frame.configurations ? { configurations: frame.configurations.map((configuration) => ({ ...configuration, stack: [...configuration.stack] })) } : {}),
-  };
-}
-
 function finishExecutionPresentation() {
   const session = execution.session;
   if (!session) return;
   if (session.status === 'completed') {
-    execution.log.push(session.accepted ? 'Accepted.' : 'Rejected.');
-    setHelp(session.accepted ? 'Input accepted.' : 'Input rejected.', session.accepted ? 'success' : 'error');
-    setExecutionResult(session.accepted ? 'accepted' : 'rejected', session.accepted ? 'Accepted' : 'Rejected');
+    if (state.selectedType === 'TM') {
+      const outcome = getTmComputationPresentation(session);
+      execution.log.push(outcome.logMessage);
+      setHelp(outcome.helpMessage, outcome.helpType);
+      setExecutionResult(outcome.badgeStatus, outcome.badgeText);
+    } else {
+      execution.log.push(session.accepted ? 'Accepted.' : 'Rejected.');
+      setHelp(
+        session.accepted ? 'Input accepted.' : 'Input rejected.',
+        session.accepted ? 'success' : 'error',
+      );
+      setExecutionResult(
+        session.accepted ? 'accepted' : 'rejected',
+        session.accepted ? 'Accepted' : 'Rejected',
+      );
+    }
   } else if (session.status === 'limit') {
-    execution.log.push(`Unknown: exploration limit reached (${formatPdaLimitReasons(session.limitReasons)}).`);
-    setHelp('Execution result is unknown because an exploration limit was reached.', 'warning');
+    const limitDescription = state.selectedType === 'TM'
+      ? 'maximum steps'
+      : formatPdaLimitReasons(session.limitReasons);
+    execution.log.push(`Unknown: execution limit reached (${limitDescription}).`);
+    setHelp('Execution result is unknown because an execution limit was reached.', 'warning');
     setExecutionResult('unknown', 'Unknown');
   } else if (session.status === 'error') {
     execution.log.push('Execution failed: no matching transition.');
@@ -1074,46 +1173,6 @@ function finishExecutionPresentation() {
   }
   stopExecution();
   setEditorLocked(false);
-}
-
-function formatPdaLimitReasons(reasons = []) {
-  const labels = {
-    'configuration-limit': 'maximum configurations',
-    'epsilon-step-limit': 'maximum consecutive ε-steps',
-    'stack-depth-limit': 'maximum stack depth',
-  };
-  return reasons.map((reason) => labels[reason] ?? reason).join(', ') || 'unspecified limit';
-}
-
-function copyTransitionFrame(frame) {
-  if (!frame) return null;
-  return {
-    stateIds: [...frame.stateIds],
-    transitionIds: [...frame.transitionIds],
-    symbolIndex: Array.isArray(frame.symbolIndex) ? [...frame.symbolIndex] : frame.symbolIndex,
-    kind: frame.kind,
-  };
-}
-
-function validateSelectedAutomaton() {
-  if (state.selectedType === 'DFA') return validateDfa(state);
-  if (state.selectedType === 'NFA') return validateNfa(state);
-  if (state.selectedType === 'PDA') return validatePda(state);
-  return validateEnfa(state);
-}
-
-function createSelectedExecution(inputSymbols) {
-  if (state.selectedType === 'DFA') return createDfaExecution(state, inputSymbols);
-  if (state.selectedType === 'NFA') return createNfaExecution(state, inputSymbols);
-  if (state.selectedType === 'PDA') return createPdaExecution(state, inputSymbols);
-  return createEnfaExecution(state, inputSymbols);
-}
-
-function stepSelectedExecution(session) {
-  if (state.selectedType === 'DFA') return stepDfaExecution(session);
-  if (state.selectedType === 'NFA') return stepNfaExecution(session);
-  if (state.selectedType === 'PDA') return stepPdaExecution(session);
-  return stepEnfaExecution(session);
 }
 
 function startAutoExecution() {
@@ -1136,54 +1195,15 @@ function previousExecutionStep() {
   renderExecutionState();
   if (state.selectedType === 'PDA') {
     renderPdaStackViewer(
-      toStackViewerConfigurations(execution.session.configurations),
+      toStackViewerConfigurations(
+        execution.session.configurations,
+        getStateLabel,
+      ),
       `${execution.session.configurations.length} active configuration${execution.session.configurations.length === 1 ? '' : 's'}`,
     );
   }
   setHelp('Moved to the previous execution step.');
   updateExecutionControls();
-}
-
-function captureExecutionSession(session) {
-  return {
-    currentStateId: session.currentStateId,
-    currentStateIds: session.currentStateIds ? [...session.currentStateIds] : undefined,
-    inputIndex: session.inputIndex,
-    status: session.status,
-    accepted: session.accepted,
-    lastTransitionId: session.lastTransitionId,
-    lastTransitionIds: session.lastTransitionIds ? [...session.lastTransitionIds] : undefined,
-    configurations: session.configurations?.map((configuration) => ({ ...configuration, stack: [...configuration.stack] })),
-    visitedConfigurationKeys: session.visitedConfigurationKeys ? [...session.visitedConfigurationKeys] : undefined,
-    exploredConfigurations: session.exploredConfigurations,
-    expansion: session.expansion ? {
-      sources: session.expansion.sources.map((configuration) => ({ ...configuration, stack: [...configuration.stack] })),
-      sourceIndex: session.expansion.sourceIndex,
-      nextConfigurations: session.expansion.nextConfigurations.map((configuration) => ({ ...configuration, stack: [...configuration.stack] })),
-    } : null,
-    prunedBranches: session.prunedBranches,
-    limitReasons: session.limitReasons ? [...session.limitReasons] : undefined,
-  };
-}
-
-function restoreExecutionSession(session, snapshot) {
-  session.currentStateId = snapshot.currentStateId;
-  if (snapshot.currentStateIds) session.currentStateIds = [...snapshot.currentStateIds];
-  session.inputIndex = snapshot.inputIndex;
-  session.status = snapshot.status;
-  session.accepted = snapshot.accepted;
-  session.lastTransitionId = snapshot.lastTransitionId;
-  if (snapshot.lastTransitionIds) session.lastTransitionIds = [...snapshot.lastTransitionIds];
-  if (snapshot.configurations) session.configurations = snapshot.configurations.map((configuration) => ({ ...configuration, stack: [...configuration.stack] }));
-  if (snapshot.visitedConfigurationKeys) session.visitedConfigurationKeys = [...snapshot.visitedConfigurationKeys];
-  session.exploredConfigurations = snapshot.exploredConfigurations;
-  session.expansion = snapshot.expansion ? {
-    sources: snapshot.expansion.sources.map((configuration) => ({ ...configuration, stack: [...configuration.stack] })),
-    sourceIndex: snapshot.expansion.sourceIndex,
-    nextConfigurations: snapshot.expansion.nextConfigurations.map((configuration) => ({ ...configuration, stack: [...configuration.stack] })),
-  } : null;
-  session.prunedBranches = snapshot.prunedBranches;
-  if (snapshot.limitReasons) session.limitReasons = [...snapshot.limitReasons];
 }
 
 function updateExecutionControls() {
@@ -1210,6 +1230,8 @@ function setEditorLocked(locked) {
   alphabetSymbolInput.disabled = locked;
   stackAlphabetInput.disabled = locked;
   initialStackSymbolInput.disabled = locked;
+  tapeAlphabetInput.disabled = locked;
+  blankSymbolInput.disabled = locked;
   runnerInput.disabled = locked;
   document
     .querySelectorAll('.alphabet-chip-remove')
@@ -1241,6 +1263,8 @@ function applyLoadedAutomaton(loaded) {
   state.alphabet = loaded.alphabet;
   state.stackAlphabet = loaded.stackAlphabet ?? [];
   state.initialStackSymbol = loaded.initialStackSymbol ?? '';
+  state.tapeAlphabet = loaded.tapeAlphabet ?? [];
+  state.blankSymbol = loaded.blankSymbol ?? '';
   state.states = loaded.states;
   state.transitions = loaded.transitions;
   state.viewport = loaded.viewport;
@@ -1314,6 +1338,8 @@ function restoreEditorSnapshot(snapshot, message) {
   state.alphabet = snapshot.alphabet;
   state.stackAlphabet = snapshot.stackAlphabet ?? [];
   state.initialStackSymbol = snapshot.initialStackSymbol ?? '';
+  state.tapeAlphabet = snapshot.tapeAlphabet ?? [];
+  state.blankSymbol = snapshot.blankSymbol ?? '';
   state.states = snapshot.states;
   state.transitions = snapshot.transitions;
   state.contextTarget = null;
@@ -1414,17 +1440,9 @@ function renderExecutionState() {
     session.inputIndex,
     highlightedInputIndex,
   );
+  if (state.selectedType === 'TM') renderTmTapeViewer(session);
+  renderTmExecutionConfiguration(session);
   runLogText.textContent = execution.log.join('\n\n');
-}
-
-function getActiveStateIds(session) {
-  return session.currentStateIds ?? [session.currentStateId].filter(Boolean);
-}
-
-function formatExecutionStates(stateIds) {
-  if (stateIds.length === 0) return '∅';
-  const labels = stateIds.map(getStateLabel);
-  return labels.length === 1 ? labels[0] : `{${labels.join(', ')}}`;
 }
 
 function clearExecutionVisuals() {
@@ -1463,69 +1481,144 @@ function renderInputProgress(symbols, inputIndex, highlightedInputIndex = inputI
   });
 }
 
-function applyValidationHighlights(errors, inputSymbols) {
+function applyValidationHighlights(errors, inputSymbols, warnings = []) {
   clearValidationHighlights();
+  collectValidationHighlights(
+    validationHighlights,
+    errors,
+    warnings,
+    state.states,
+  );
 
-  errors.forEach((error) => {
-    if (error.stateId) validationHighlights.stateIds.add(error.stateId);
-    if (!error.symbol && error.transitionId) validationHighlights.transitionIds.add(error.transitionId);
-    if (!error.symbol) error.transitionIds?.forEach((id) => validationHighlights.transitionIds.add(id));
-    if (error.symbol) {
-      if (error.transitionId) addTransitionSymbolHighlight(error.transitionId, error.symbol, validationHighlights.transitionSymbols);
-      error.transitionIds?.forEach((id) =>
-        addTransitionSymbolHighlight(id, error.symbol, validationHighlights.transitionSymbols));
+  renderValidationFieldHighlights();
+  if (state.contextTarget?.type === 'transition') {
+    const transition = findTransition(state.contextTarget.id);
+    if (transition && state.selectedType === 'TM') {
+      tmOperationPanel.render(transition.tapeOperations);
+    } else if (transition && state.selectedType === 'PDA') {
+      pdaOperationPanel.render(transition.stackOperations);
     }
-    if (Number.isInteger(error.index)) validationHighlights.inputIndices.add(error.index);
-
-    if (error.code === 'INVALID_START_STATE_COUNT' && error.count > 1) {
-      state.states
-        .filter((automataState) => automataState.isStart)
-        .forEach((automataState) => validationHighlights.stateIds.add(automataState.id));
-    }
-  });
-
+  }
   renderEdges();
   renderNodes();
+  renderDfaDefinition();
   renderInputProgress(inputSymbols, 0);
+  if (state.selectedType === 'TM') renderTmTapeViewer();
 }
 
 function clearValidationHighlights() {
   clearDeleteImpactHighlights();
-  validationHighlightsSuspended = false;
-  validationHighlights.stateIds.clear();
-  validationHighlights.transitionIds.clear();
-  validationHighlights.transitionSymbols.clear();
-  validationHighlights.inputIndices.clear();
-  graphCanvas
-    .querySelectorAll('.is-validation-error')
-    .forEach((element) => element.classList.remove('is-validation-error'));
-  inputProgress
-    .querySelectorAll('.is-validation-error')
-    .forEach((element) => element.classList.remove('is-validation-error'));
+  resetValidationHighlights(validationHighlights);
+  document
+    .querySelectorAll('.is-validation-error, .is-validation-warning')
+    .forEach((element) => element.classList.remove('is-validation-error', 'is-validation-warning'));
+  renderValidationFieldHighlights();
 }
 
-function addTransitionSymbolHighlight(transitionId, symbol, highlights) {
-  highlights.add(getTransitionSymbolHighlightKey(transitionId, symbol));
+function isOperationDeleteImpact(transitionId, operationIndex) {
+  return deleteImpactHighlights.operationKeys.has(getOperationKey(transitionId, operationIndex));
 }
 
-function isTransitionSymbolHighlighted(transitionId, symbol, highlights) {
-  return highlights.has(getTransitionSymbolHighlightKey(transitionId, symbol));
+function isOperationValidationError(transitionId, operationIndex) {
+  return hasOperationError(
+    validationHighlights,
+    transitionId,
+    operationIndex,
+  );
 }
 
-function getTransitionSymbolHighlightKey(transitionId, symbol) {
-  return `${transitionId}\u0000${symbol}`;
+function isOperationValidationWarning(transitionId, operationIndex) {
+  return hasOperationWarning(
+    validationHighlights,
+    transitionId,
+    operationIndex,
+  );
 }
 
-function isPdaOperationDeleteImpact(transitionId, operationIndex) {
-  return deleteImpactHighlights.pdaOperationKeys.has(getPdaOperationKey(transitionId, operationIndex));
+function isOperationFieldValidationError(transitionId, operationIndex, field) {
+  return hasOperationFieldError(
+    validationHighlights,
+    transitionId,
+    operationIndex,
+    field,
+  );
 }
 
-function getPdaOperationKey(transitionId, operationIndex) {
-  return `${transitionId}\u0000${operationIndex}`;
+function isTransitionFieldValidationError(transitionId, field) {
+  return hasTransitionFieldError(validationHighlights, transitionId, field);
+}
+
+function isTransitionEndpointValidationError(transitionId, endpoint) {
+  return hasTransitionEndpointError(
+    validationHighlights,
+    transitionId,
+    endpoint,
+  );
+}
+
+function isMissingTransitionValidationError(stateId, symbol) {
+  return hasMissingTransitionError(
+    validationHighlights,
+    stateId,
+    symbol,
+  );
+}
+
+function renderValidationFieldHighlights() {
+  runnerInput.classList.toggle(
+    'is-validation-error',
+    isValidationHighlightsVisible() &&
+    validationHighlights.inputIndices.size > 0,
+  );
+  document.querySelectorAll('[data-input-symbol]').forEach((chip) => {
+    chip.classList.toggle(
+      'is-validation-error',
+      isValidationHighlightsVisible() &&
+      validationHighlights.inputSymbols.has(chip.dataset.inputSymbol),
+    );
+  });
+  document.querySelectorAll('[data-tape-symbol]').forEach((chip) => {
+    chip.classList.toggle(
+      'is-validation-error',
+      isValidationHighlightsVisible() &&
+      validationHighlights.tapeSymbols.has(chip.dataset.tapeSymbol),
+    );
+  });
+  const invalidInitialStackSymbol =
+    isValidationHighlightsVisible() &&
+    validationHighlights.fieldNames.has('initialStackSymbol');
+  initialStackSymbolInput.classList.toggle(
+    'is-validation-error',
+    invalidInitialStackSymbol,
+  );
+  document.querySelector('#stack-alphabet-editor').classList.toggle(
+    'is-validation-error',
+    invalidInitialStackSymbol,
+  );
+  const invalidBlankSymbol =
+    isValidationHighlightsVisible() &&
+    validationHighlights.fieldNames.has('blankSymbol');
+  blankSymbolInput.classList.toggle(
+    'is-validation-error',
+    invalidBlankSymbol,
+  );
+  document.querySelector('#tape-alphabet-editor').classList.toggle(
+    'is-validation-error',
+    invalidBlankSymbol ||
+    validationHighlights.fieldNames.has('tapeAlphabet'),
+  );
+  const missingStartState =
+    isValidationHighlightsVisible() &&
+    validationHighlights.fieldNames.has('startState');
+  document.querySelector('[data-tool="state"]').classList.toggle(
+    'is-validation-error',
+    missingStartState,
+  );
+  graphCanvas.classList.toggle('is-start-state-missing', missingStartState);
 }
 
 function isValidationHighlightsVisible() {
-  return !validationHighlightsSuspended;
+  return isValidationHighlightVisible(validationHighlights);
 }
 
 function renderHighlightLayers() {
@@ -1534,14 +1627,35 @@ function renderHighlightLayers() {
   renderInputProgress(Array.from(runnerInput.value), 0);
 }
 
+function renderDeleteImpactFieldHighlights() {
+  document.querySelectorAll('[data-input-symbol]').forEach((chip) => {
+    chip.classList.toggle(
+      'is-delete-impact',
+      deleteImpactHighlights.inputSymbols.has(chip.dataset.inputSymbol),
+    );
+  });
+  document.querySelectorAll('[data-tape-symbol]').forEach((chip) => {
+    chip.classList.toggle(
+      'is-delete-impact',
+      deleteImpactHighlights.tapeSymbols.has(chip.dataset.tapeSymbol),
+    );
+  });
+  const blankImpacted = deleteImpactHighlights.fieldNames.has('blankSymbol');
+  blankSymbolInput.classList.toggle('is-delete-impact', blankImpacted);
+  document.querySelector('#tape-alphabet-editor').classList.toggle(
+    'is-delete-impact',
+    blankImpacted || deleteImpactHighlights.tapeSymbols.size > 0,
+  );
+}
+
 function clearDeleteImpactHighlights() {
   deleteImpactHighlights.stateIds.clear();
   deleteImpactHighlights.transitionIds.clear();
-  deleteImpactHighlights.pdaOperationKeys.clear();
-  graphCanvas
-    .querySelectorAll('.is-delete-impact')
-    .forEach((element) => element.classList.remove('is-delete-impact'));
-  contextMenu
+  deleteImpactHighlights.operationKeys.clear();
+  deleteImpactHighlights.inputSymbols.clear();
+  deleteImpactHighlights.tapeSymbols.clear();
+  deleteImpactHighlights.fieldNames.clear();
+  document
     .querySelectorAll('.is-delete-impact')
     .forEach((element) => element.classList.remove('is-delete-impact'));
 }
@@ -1628,28 +1742,20 @@ window.addEventListener('resize', () => {
 
 contextMenu.addEventListener('submit', (event) => event.preventDefault());
 contextMenu.addEventListener('change', (event) => {
+  if (event.target.matches('.tm-operation-read, .tm-operation-write, .tm-operation-move')) {
+    tmOperationPanel.handleChange(event);
+    return;
+  }
   if (event.target.matches('#context-start, #context-accept, #context-symbols input, .pda-operation-input, .pda-operation-pop, .pda-operation-push')) {
-    event.target.closest('.pda-operation-row') && updatePdaOperationCard(event.target.closest('.pda-operation-row'));
+    pdaOperationPanel.handleChange(event);
     applyContextMenu();
   }
 });
 
-contextMenu.addEventListener('focusin', (event) => {
-  if (event.target.matches('.pda-push-token-editor')) {
-    activatePdaPushRow(event.target.closest('.pda-operation-row'), false);
-  }
-});
-
-document.querySelector('#context-add-stack-operation').addEventListener('click', () => {
-  if (state.contextTarget?.type !== 'transition') return;
-  const row = appendPdaOperationRow({
-    input: state.alphabet[0] ?? pdaEpsilon,
-    pop: state.stackAlphabet[0] ?? '',
-    push: '',
-  });
-  activatePdaPushRow(row);
-  applyContextMenu();
-});
+contextMenu.addEventListener(
+  'focusin',
+  (event) => pdaOperationPanel.handleFocusIn(event),
+);
 
 document.querySelector('#context-delete').addEventListener('click', () => {
   deleteContextTarget();
@@ -1684,6 +1790,7 @@ function addFloatingTransition(x, y) {
     to: null,
     symbols: state.alphabet.length > 0 ? [state.alphabet[0]] : [],
     ...(state.selectedType === 'PDA' ? { symbols: [], stackOperations: [] } : {}),
+    ...(state.selectedType === 'TM' ? { symbols: [], tapeOperations: [] } : {}),
     x1: x - 80,
     y1: y,
     cx: x,
@@ -1698,7 +1805,11 @@ function addFloatingTransition(x, y) {
 
 function render() {
   renderStackEditor();
+  renderTapeEditor();
+  renderValidationFieldHighlights();
   renderPdaStackViewer();
+  renderTmTapeViewer(execution.session);
+  renderTmExecutionConfiguration(execution.session);
   ensureReciprocalTransitionSeparation();
   updateSvgViewBox();
   renderBoardBoundary();
@@ -1710,296 +1821,15 @@ function render() {
 }
 
 function renderDfaDefinition() {
-  window.MathJax?.typesetClear?.([dfaDefinition]);
-  dfaDefinition.innerHTML = '';
-  definitionType.textContent = state.selectedType;
-
-  if (!['DFA', 'NFA', 'ENFA', 'PDA'].includes(state.selectedType)) {
-    const message = document.createElement('p');
-    message.textContent = `Formal definition for ${state.selectedType} is not implemented yet.`;
-    dfaDefinition.appendChild(message);
-    mathJaxStatus.classList.add('is-ready');
-    return;
-  }
-
-  const tuple = document.createElement('div');
-  tuple.className = 'dfa-tuple';
-  if (state.selectedType === 'PDA') {
-    renderPdaDefinition(tuple);
-    return;
-  }
-  const automatonName = state.selectedType === 'DFA'
-    ? 'M'
-    : state.selectedType === 'NFA' ? 'N' : 'E';
-  tuple.textContent = `\\[ ${automatonName} = (Q, \\Sigma, \\delta, q_0, F) \\]`;
-
-  const components = document.createElement('div');
-  components.className = 'dfa-components';
-  const startStates = state.states.filter((automataState) => automataState.isStart);
-  const acceptStates = state.states.filter((automataState) => automataState.isAccept);
-  [
-    `Q = ${formatTexSet(state.states.map(({ label }) => formatStateTex(label)))}`,
-    `\\Sigma = ${formatTexSet(state.alphabet.map(formatSymbolTex))}`,
-    state.selectedType === 'DFA'
-      ? '\\delta : Q \\times \\Sigma \\to Q'
-      : state.selectedType === 'ENFA'
-        ? '\\delta : Q \\times (\\Sigma \\cup \\{ \\varepsilon \\}) \\to \\mathcal{P}(Q)'
-        : '\\delta : Q \\times \\Sigma \\to \\mathcal{P}(Q)',
-    `q_0 = ${formatInitialStateTex(startStates)}`,
-    `F = ${formatTexSet(acceptStates.map(({ label }) => formatStateTex(label)))}`,
-  ].forEach((formula) => {
-    const row = document.createElement('p');
-    row.textContent = `\\( ${formula} \\)`;
-    components.appendChild(row);
+  renderFormalDefinition({
+    state,
+    container: dfaDefinition,
+    statusElement: mathJaxStatus,
+    typeElement: definitionType,
+    isMissingTransitionError: (stateId, symbol) =>
+      isValidationHighlightsVisible() &&
+      isMissingTransitionValidationError(stateId, symbol),
   });
-
-  const tableWrap = document.createElement('div');
-  tableWrap.className = 'transition-table-wrap';
-  const table = document.createElement('table');
-  table.className = 'transition-table';
-  const head = document.createElement('thead');
-  const headRow = document.createElement('tr');
-  const stateColumnHeader = document.createElement('th');
-  stateColumnHeader.className = 'transition-state-column-header';
-  stateColumnHeader.setAttribute('aria-label', 'State');
-  stateColumnHeader.textContent = '\u00a0';
-  headRow.appendChild(stateColumnHeader);
-  const definitionSymbols = state.selectedType === 'ENFA'
-    ? [...state.alphabet, epsilonSymbol]
-    : state.alphabet;
-  definitionSymbols.forEach((symbol) => {
-    headRow.appendChild(createFormulaCell('th', `\\( ${formatSymbolTex(symbol)} \\)`));
-  });
-  head.appendChild(headRow);
-
-  const body = document.createElement('tbody');
-  state.states.forEach((automataState) => {
-    const row = document.createElement('tr');
-    row.appendChild(createTransitionTableStateCell(automataState));
-
-    definitionSymbols.forEach((symbol) => {
-      const destinations = state.transitions
-        .filter((transition) =>
-          transition.from === automataState.id &&
-          transition.to &&
-          (transition.symbols ?? []).includes(symbol))
-        .map((transition) => findState(transition.to))
-        .filter(Boolean)
-        .sort(compareStatesByLabel);
-      const formula = destinations.length === 0
-        ? '\\varnothing'
-        : state.selectedType !== 'DFA'
-          ? formatTexSet(destinations.map(({ label }) => formatStateTex(label)))
-          : destinations.map(({ label }) => formatStateTex(label)).join(', ');
-      const cell = createFormulaCell('td', `\\( ${formula} \\)`);
-      if (state.selectedType === 'DFA' && destinations.length === 0) {
-        cell.classList.add('is-missing');
-      }
-      if (state.selectedType === 'DFA' && destinations.length > 1) {
-        cell.classList.add('is-nondeterministic');
-      }
-      row.appendChild(cell);
-    });
-    body.appendChild(row);
-  });
-
-  table.append(head, body);
-  tableWrap.appendChild(table);
-  dfaDefinition.append(tuple, components, tableWrap);
-  scheduleDfaMathTypesetting();
-}
-
-function compareStatesByLabel(left, right) {
-  const labelOrder = String(left.label ?? '')
-    .localeCompare(String(right.label ?? ''), undefined, { numeric: true });
-  if (labelOrder !== 0) return labelOrder;
-  return String(left.id ?? '')
-    .localeCompare(String(right.id ?? ''), undefined, { numeric: true });
-}
-
-function comparePdaResultsByStateLabel(left, right) {
-  const stateOrder = compareStatesByLabel(left.to, right.to);
-  if (stateOrder !== 0) return stateOrder;
-  return String(left.push ?? '')
-    .localeCompare(String(right.push ?? ''), undefined, { numeric: true });
-}
-
-function renderPdaDefinition(tuple) {
-  tuple.textContent = '\\[ P = (Q, \\Sigma, \\Gamma, \\delta, q_0, Z_0, F) \\]';
-  const components = document.createElement('div');
-  components.className = 'dfa-components';
-  const startStates = state.states.filter(({ isStart }) => isStart);
-  const acceptStates = state.states.filter(({ isAccept }) => isAccept);
-  [
-    `Q = ${formatTexSet(state.states.map(({ label }) => formatStateTex(label)))}`,
-    `\\Sigma = ${formatTexSet(state.alphabet.map(formatSymbolTex))}`,
-    `\\Gamma = ${formatTexSet((state.stackAlphabet ?? []).map(formatSymbolTex))}`,
-    '\\delta : Q \\times (\\Sigma \\cup \\{ \\varepsilon \\}) \\times \\Gamma \\to \\mathcal{P}(Q \\times \\Gamma^{*})',
-    `q_0 = ${formatInitialStateTex(startStates)}`,
-    `Z_0 = ${state.initialStackSymbol ? formatSymbolTex(state.initialStackSymbol) : '\\varnothing'}`,
-    `F = ${formatTexSet(acceptStates.map(({ label }) => formatStateTex(label)))}`,
-  ].forEach((formula) => {
-    const row = document.createElement('p');
-    row.textContent = `\\( ${formula} \\)`;
-    components.appendChild(row);
-  });
-
-  const relations = new Map();
-  state.transitions.forEach((transition) => {
-    const from = findState(transition.from);
-    const to = findState(transition.to);
-    if (!from || !to) return;
-    (transition.stackOperations ?? []).forEach(({ input, pop, push }) => {
-      const key = JSON.stringify([from.id, input, pop]);
-      const relation = relations.get(key) ?? { from, input, pop, results: [] };
-      relation.results.push({ to, push });
-      relations.set(key, relation);
-    });
-  });
-
-  const tableWrap = document.createElement('div');
-  tableWrap.className = 'transition-table-wrap';
-  const table = document.createElement('table');
-  table.className = 'transition-table pda-transition-table';
-  const head = document.createElement('thead');
-  const headRow = document.createElement('tr');
-  headRow.append(
-    createFormulaCell('th', 'State'),
-    createFormulaCell('th', 'Input'),
-    createFormulaCell('th', 'Stack top'),
-    createFormulaCell('th', 'Result'),
-  );
-  head.appendChild(headRow);
-  const body = document.createElement('tbody');
-  const relationsByState = new Map();
-  relations.forEach((relation) => {
-    const entries = relationsByState.get(relation.from.id) ?? [];
-    entries.push(relation);
-    relationsByState.set(relation.from.id, entries);
-  });
-  state.states.forEach((automataState) => {
-    const entries = relationsByState.get(automataState.id) ?? [];
-    entries.forEach(({ input, pop, results }, index) => {
-      const row = document.createElement('tr');
-      if (index === 0) {
-        const stateCell = createFormulaCell('th', `\\( ${formatStateTex(automataState.label)} \\)`);
-        stateCell.className = 'pda-transition-state';
-        stateCell.rowSpan = entries.length;
-        row.appendChild(stateCell);
-      }
-      row.append(
-        createFormulaCell('td', `\\( ${formatSymbolTex(input)} \\)`),
-        createFormulaCell('td', `\\( ${formatSymbolTex(pop)} \\)`),
-        createFormulaCell('td', `\\( ${formatTexSet([...results]
-          .sort(comparePdaResultsByStateLabel)
-          .map(({ to, push }) => `(${formatStateTex(to.label)}, ${push ? formatStackStringTex(push) : '\\varepsilon'})`))} \\)`),
-      );
-      body.appendChild(row);
-    });
-  });
-  if (relations.size === 0) {
-    const row = document.createElement('tr');
-    const cell = createFormulaCell('td', '\\( \\varnothing \\)');
-    cell.colSpan = 4;
-    row.appendChild(cell);
-    body.appendChild(row);
-  }
-  table.append(head, body);
-  tableWrap.appendChild(table);
-  dfaDefinition.append(tuple, components, tableWrap);
-  scheduleDfaMathTypesetting();
-}
-
-function formatStackStringTex(value) {
-  return Array.from(value).map(formatSymbolTex).join('');
-}
-
-function createFormulaCell(tagName, formula) {
-  const cell = document.createElement(tagName);
-  cell.textContent = formula;
-  return cell;
-}
-
-function createTransitionTableStateCell(automataState) {
-  const cell = document.createElement('th');
-  cell.className = 'transition-state-cell';
-
-  const content = document.createElement('span');
-  content.className = 'transition-state-content';
-
-  const marker = document.createElement('span');
-  marker.className = 'transition-state-marker';
-  marker.textContent = `${automataState.isStart ? '→' : ''}${automataState.isAccept ? '*' : ''}`;
-  marker.setAttribute('aria-hidden', 'true');
-
-  const label = document.createElement('span');
-  label.className = 'transition-state-label';
-  label.textContent = `\\( ${formatStateTex(automataState.label)} \\)`;
-
-  content.append(marker, label);
-  cell.appendChild(content);
-  return cell;
-}
-
-function formatTexSet(items) {
-  return items.length === 0
-    ? '\\varnothing'
-    : `\\left\\{ ${items.join(', ')} \\right\\}`;
-}
-
-function formatInitialStateTex(startStates) {
-  if (startStates.length === 0) return '\\varnothing';
-  if (startStates.length === 1) return formatStateTex(startStates[0].label);
-  return formatTexSet(startStates.map(({ label }) => formatStateTex(label)));
-}
-
-function formatStateTex(label) {
-  const match = String(label).match(/^([^_]+)_([^_]+)$/);
-  if (!match) return `\\mathrm{${escapeTex(label)}}`;
-  return `${escapeTex(match[1])}_{${escapeTex(match[2])}}`;
-}
-
-function formatSymbolTex(symbol) {
-  if (symbol === epsilonSymbol) return '\\varepsilon';
-  return `\\mathtt{${escapeTex(symbol)}}`;
-}
-
-function escapeTex(value) {
-  return String(value).replace(/[\\{}#$%&_~^]/g, (character) => ({
-    '\\': '\\backslash{}',
-    '{': '\\{',
-    '}': '\\}',
-    '#': '\\#',
-    '$': '\\$',
-    '%': '\\%',
-    '&': '\\&',
-    '_': '\\_',
-    '~': '\\sim ',
-    '^': '\\hat{}',
-  })[character]);
-}
-
-function scheduleDfaMathTypesetting() {
-  if (!window.MathJax?.typesetPromise) {
-    mathJaxStatus.classList.remove('is-ready');
-    return;
-  }
-
-  window.MathJax.typesetPromise([dfaDefinition])
-    .then(() => {
-      removeMathJaxFromTabOrder();
-      mathJaxStatus.classList.add('is-ready');
-    })
-    .catch(() => {
-      mathJaxStatus.textContent = 'Math rendering unavailable; showing TeX source.';
-      mathJaxStatus.classList.remove('is-ready');
-    });
-}
-
-function removeMathJaxFromTabOrder() {
-  dfaDefinition
-    .querySelectorAll('mjx-container[tabindex], mjx-container [tabindex]')
-    .forEach((element) => element.removeAttribute('tabindex'));
 }
 
 // Rendering is split by SVG layer so pointer-move handlers do not rebuild the
@@ -2046,11 +1876,29 @@ function renderEdges() {
     });
     if (state.selectedType === 'PDA') {
       renderPdaOperationLabel(label, transition);
+    } else if (state.selectedType === 'TM') {
+      renderTmOperationLabel(label, transition);
     } else {
       renderTransitionSymbolLabel(label, transition);
     }
 
     edgeGroup.append(hitPath, path, label);
+    [
+      { endpoint: 'from', x: transition.x1, y: transition.y1 },
+      { endpoint: 'to', x: transition.x2, y: transition.y2 },
+    ].forEach(({ endpoint, x, y }) => {
+      if (
+        !isValidationHighlightsVisible() ||
+        !isTransitionEndpointValidationError(transition.id, endpoint)
+      ) return;
+      edgeGroup.appendChild(createSvgElement('circle', {
+        class: 'endpoint-validation-marker is-validation-error',
+        cx: x,
+        cy: y,
+        r: 9,
+        'data-validation-endpoint': endpoint,
+      }));
+    });
     edgeGroup.addEventListener('pointerdown', (event) => {
       startTransitionDrag(event, transition.id);
     });
@@ -2313,7 +2161,13 @@ function renderSelectedTransitionHandles() {
     r: 1,
   });
   const startHandle = createSvgElement('circle', {
-    class: 'endpoint-handle',
+    class: [
+      'endpoint-handle',
+      isValidationHighlightsVisible() &&
+      isTransitionEndpointValidationError(transition.id, 'from')
+        ? 'is-validation-error'
+        : '',
+    ].filter(Boolean).join(' '),
     cx: transition.x1,
     cy: transition.y1,
     r: 7,
@@ -2327,7 +2181,13 @@ function renderSelectedTransitionHandles() {
     'data-endpoint-hit': 'start',
   });
   const endHandle = createSvgElement('circle', {
-    class: 'endpoint-handle',
+    class: [
+      'endpoint-handle',
+      isValidationHighlightsVisible() &&
+      isTransitionEndpointValidationError(transition.id, 'to')
+        ? 'is-validation-error'
+        : '',
+    ].filter(Boolean).join(' '),
     cx: transition.x2,
     cy: transition.y2,
     r: 7,
@@ -2998,12 +2858,16 @@ function openContextMenu(event, type, id) {
   document.querySelectorAll('.transition-only').forEach((element) => {
     element.hidden = type !== 'transition';
   });
-  document.querySelector('.symbol-field').hidden = type === 'state';
-  document.querySelector('.symbol-field').hidden = type === 'state' || state.selectedType === 'PDA';
+  document.querySelector('.symbol-field').hidden =
+    type === 'state' || state.selectedType === 'PDA' || state.selectedType === 'TM';
   document.querySelector('.pda-operation-field').hidden = type !== 'transition' || state.selectedType !== 'PDA';
+  document.querySelector('.tm-operation-field').hidden =
+    type !== 'transition' || state.selectedType !== 'TM';
   if (type === 'transition') {
     if (state.selectedType === 'PDA') {
-      renderPdaOperationRows(target.stackOperations);
+      pdaOperationPanel.render(target.stackOperations);
+    } else if (state.selectedType === 'TM') {
+      tmOperationPanel.render(target.tapeOperations);
     } else renderTransitionSymbolOptions(target);
   }
 
@@ -3041,7 +2905,7 @@ function renderTransitionSymbolOptions(transition) {
     option.className = [
       'symbol-option',
       isValidationHighlightsVisible() &&
-      isTransitionSymbolHighlighted(transition.id, symbol, validationHighlights.transitionSymbols)
+      hasTransitionSymbolHighlight(validationHighlights, transition.id, symbol)
         ? 'is-validation-error'
         : '',
     ].filter(Boolean).join(' ');
@@ -3072,7 +2936,7 @@ function renderTransitionSymbolLabel(label, transition) {
       class: [
         'edge-symbol',
         isValidationHighlightsVisible() &&
-        isTransitionSymbolHighlighted(transition.id, symbol, validationHighlights.transitionSymbols)
+        hasTransitionSymbolHighlight(validationHighlights, transition.id, symbol)
           ? 'is-validation-error'
           : '',
       ].filter(Boolean).join(' '),
@@ -3095,7 +2959,15 @@ function renderPdaOperationLabel(label, transition) {
     const operationSpan = createSvgElement('tspan', {
       class: [
         'pda-operation',
-        isPdaOperationDeleteImpact(transition.id, operationIndex) ? 'is-delete-impact' : '',
+        isOperationDeleteImpact(transition.id, operationIndex) ? 'is-delete-impact' : '',
+        isValidationHighlightsVisible() &&
+        isOperationValidationError(transition.id, operationIndex)
+          ? 'is-validation-error'
+          : '',
+        isValidationHighlightsVisible() &&
+        isOperationValidationWarning(transition.id, operationIndex)
+          ? 'is-validation-warning'
+          : '',
       ].filter(Boolean).join(' '),
       'data-operation-index': operationIndex,
     });
@@ -3104,227 +2976,32 @@ function renderPdaOperationLabel(label, transition) {
   });
 }
 
-function formatPdaOperations(operations = []) {
-  return operations.map(formatPdaOperation).join(', ');
-}
-
-function formatPdaOperation({ input, pop, push }) {
-  return `${input} [${pop} → ${push || pdaEpsilon}]`;
-}
-
-function renderPdaOperationRows(operations = []) {
-  const container = document.querySelector('#context-stack-operations');
-  container.innerHTML = '';
-  operations.forEach((operation, operationIndex) => appendPdaOperationRow(operation, operationIndex));
-  if (operations.length === 0) appendPdaOperationRow({
-    input: state.alphabet[0] ?? pdaEpsilon,
-    pop: state.stackAlphabet[0] ?? '',
-    push: '',
-  });
-  renderPdaPushSymbolChips();
-  activatePdaPushRow(container.querySelector('.pda-operation-row'), false);
-}
-
-function renderPdaPushSymbolChips() {
-  const container = document.querySelector('#context-push-symbol-chips');
-  container.innerHTML = '';
-  [...(state.stackAlphabet ?? []), pdaEpsilon].forEach((symbol) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'pda-push-symbol-chip';
-    button.textContent = symbol;
-    button.setAttribute('aria-label', symbol === pdaEpsilon ? 'Clear Push' : `Insert ${symbol} into Push`);
-    button.addEventListener('click', () => insertPdaPushSymbol(symbol));
-    container.appendChild(button);
-  });
-}
-
-function insertPdaPushSymbol(symbol) {
-  const input = activePdaPushInput?.isConnected
-    ? activePdaPushInput
-    : document.querySelector('.pda-operation-push');
-  if (!input) return;
-  if (symbol === pdaEpsilon) {
-    input.value = '';
-  } else {
-    input.value += symbol;
-  }
-  showPdaPushError('');
-  activePdaPushInput = input;
-  const row = input.closest('.pda-operation-row');
-  updatePdaOperationCard(row);
-  row.querySelector('.pda-push-token-editor').focus();
-  applyContextMenu();
-}
-
-function showPdaPushError(message) {
-  const error = document.querySelector('#context-push-error');
-  error.textContent = message;
-  error.hidden = !message;
-}
-
-function appendPdaOperationRow(operation, operationIndex = null) {
-  const container = document.querySelector('#context-stack-operations');
-  const row = document.createElement('div');
-  row.className = [
-    'pda-operation-row',
-    operationIndex !== null &&
-    state.contextTarget?.type === 'transition' &&
-    isPdaOperationDeleteImpact(state.contextTarget.id, operationIndex)
-      ? 'is-delete-impact'
-      : '',
-  ].filter(Boolean).join(' ');
-  if (operationIndex !== null) row.dataset.operationIndex = operationIndex;
-  row.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('.pda-operation-remove')) return;
-    activatePdaPushRow(row, false);
-  });
-
-  const header = document.createElement('div');
-  header.className = 'pda-operation-card-header';
-  const preview = document.createElement('strong');
-  preview.className = 'pda-operation-preview';
-
-  const input = document.createElement('select');
-  input.className = 'pda-operation-input';
-  input.setAttribute('aria-label', 'Input symbol');
-  [...state.alphabet, pdaEpsilon].forEach((symbol) => input.add(new Option(symbol, symbol, false, symbol === operation.input)));
-
-  const pop = document.createElement('select');
-  pop.className = 'pda-operation-pop';
-  pop.setAttribute('aria-label', 'Stack symbol to pop');
-  (state.stackAlphabet ?? []).forEach((symbol) => pop.add(new Option(symbol, symbol, false, symbol === operation.pop)));
-
-  const arrow = document.createElement('span');
-  arrow.className = 'pda-operation-arrow';
-  arrow.textContent = '→';
-
-  const push = document.createElement('input');
-  push.className = 'pda-operation-push';
-  push.type = 'hidden';
-  push.value = operation.push ?? '';
-  const tokenEditor = document.createElement('div');
-  tokenEditor.className = 'pda-push-token-editor';
-  tokenEditor.tabIndex = 0;
-  tokenEditor.setAttribute('role', 'group');
-  tokenEditor.setAttribute('aria-label', 'Push symbols');
-  tokenEditor.addEventListener('keydown', (event) => handlePdaPushTokenKeydown(event, row));
-  tokenEditor.addEventListener('paste', (event) => handlePdaPushTokenPaste(event, row));
-
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.className = 'pda-operation-remove';
-  remove.setAttribute('aria-label', 'Remove stack operation');
-  remove.textContent = '×';
-  remove.addEventListener('click', () => {
-    const fallback = row.nextElementSibling ?? row.previousElementSibling;
-    row.remove();
-    activatePdaPushRow(fallback, false);
-    applyContextMenu();
-  });
-  header.append(preview, remove);
-  const controls = document.createElement('div');
-  controls.className = 'pda-operation-controls';
-  controls.append(
-    createPdaOperationControl('Input', input),
-    createPdaOperationControl('Pop', pop),
-    arrow,
-    createPdaOperationControl('Push', tokenEditor),
-  );
-  row.append(header, controls, push);
-  container.appendChild(row);
-  updatePdaOperationCard(row);
-  return row;
-}
-
-function activatePdaPushRow(row, focusEditor = true) {
-  document.querySelectorAll('.pda-operation-row.is-push-active')
-    .forEach((item) => item.classList.remove('is-push-active'));
-  if (!row?.isConnected) {
-    activePdaPushInput = null;
-    return;
-  }
-  row.classList.add('is-push-active');
-  activePdaPushInput = row.querySelector('.pda-operation-push');
-  if (focusEditor) row.querySelector('.pda-push-token-editor')?.focus();
-}
-
-function createPdaOperationControl(labelText, control) {
-  const label = document.createElement('div');
-  label.className = 'pda-operation-control';
-  const caption = document.createElement('span');
-  caption.textContent = labelText;
-  label.append(caption, control);
-  return label;
-}
-
-function updatePdaOperationCard(row) {
-  const pushInput = row.querySelector('.pda-operation-push');
-  const editor = row.querySelector('.pda-push-token-editor');
-  editor.innerHTML = '';
-  [...pushInput.value].forEach((symbol, index) => {
-    const token = document.createElement('button');
-    token.type = 'button';
-    token.className = 'pda-push-token';
-    token.textContent = symbol;
-    token.setAttribute('aria-label', `Remove push symbol ${symbol}`);
-    token.addEventListener('click', () => {
-      pushInput.value = [...pushInput.value].filter((_, tokenIndex) => tokenIndex !== index).join('');
-      updatePdaOperationCard(row);
-      applyContextMenu();
-    });
-    editor.appendChild(token);
-  });
-  if (!pushInput.value) {
-    const empty = document.createElement('span');
-    empty.className = 'pda-push-token-empty';
-    empty.textContent = pdaEpsilon;
-    editor.appendChild(empty);
-  }
-  const input = row.querySelector('.pda-operation-input').value;
-  const pop = row.querySelector('.pda-operation-pop').value;
-  row.querySelector('.pda-operation-preview').textContent = `${input} [${pop} → ${pushInput.value || pdaEpsilon}]`;
-}
-
-function handlePdaPushTokenKeydown(event, row) {
-  const input = row.querySelector('.pda-operation-push');
-  if (event.key === 'Backspace') {
-    event.preventDefault();
-    input.value = input.value.slice(0, -1);
-  } else if (event.key.length === 1) {
-    event.preventDefault();
-    if (!state.stackAlphabet.includes(event.key)) {
-      showPdaPushError('Push에는 등록된 스택 알파벳 기호만 입력할 수 있습니다.');
-      return;
+function renderTmOperationLabel(label, transition) {
+  label.textContent = '';
+  (transition.tapeOperations ?? []).forEach((operation, operationIndex) => {
+    if (operationIndex > 0) {
+      const separator = createSvgElement('tspan', {
+        class: 'tm-operation-separator',
+      });
+      separator.textContent = ', ';
+      label.appendChild(separator);
     }
-    input.value += event.key;
-  } else return;
-  showPdaPushError('');
-  updatePdaOperationCard(row);
-  applyContextMenu();
-}
-
-function handlePdaPushTokenPaste(event, row) {
-  event.preventDefault();
-  const text = event.clipboardData?.getData('text') ?? '';
-  if ([...text].some((symbol) => !state.stackAlphabet.includes(symbol))) {
-    showPdaPushError('붙여넣기 내용에 등록되지 않은 스택 기호가 있습니다.');
-    return;
-  }
-  row.querySelector('.pda-operation-push').value += text;
-  showPdaPushError('');
-  updatePdaOperationCard(row);
-  applyContextMenu();
-}
-
-function readPdaOperationRows() {
-  return [...document.querySelectorAll('.pda-operation-row')].map((row) => ({
-    input: row.querySelector('.pda-operation-input').value,
-    pop: row.querySelector('.pda-operation-pop').value,
-    push: row.querySelector('.pda-operation-push').value.trim() === pdaEpsilon
-      ? ''
-      : row.querySelector('.pda-operation-push').value.trim(),
-  })).filter(({ input, pop }) => input && pop);
+    const operationSpan = createSvgElement('tspan', {
+      class: [
+        'tm-operation',
+        isOperationDeleteImpact(transition.id, operationIndex)
+          ? 'is-delete-impact'
+          : '',
+        isValidationHighlightsVisible() &&
+        isOperationValidationError(transition.id, operationIndex)
+          ? 'is-validation-error'
+          : '',
+      ].filter(Boolean).join(' '),
+      'data-operation-index': operationIndex,
+    });
+    operationSpan.textContent = formatTmOperation(operation);
+    label.appendChild(operationSpan);
+  });
 }
 
 function positionContextMenu(anchorX, anchorY) {
@@ -3384,10 +3061,19 @@ function applyContextMenu() {
     const target = findTransition(id);
     if (state.selectedType === 'PDA') {
       const previousOperations = JSON.stringify(target.stackOperations ?? []);
-      target.stackOperations = readPdaOperationRows();
+      target.stackOperations = pdaOperationPanel.readOperations();
       if (JSON.stringify(target.stackOperations ?? []) !== previousOperations) {
         setHelp(
           `${target.id} stack operations updated: ${formatPdaOperations(target.stackOperations) || '(none)'}.`,
+          'success',
+        );
+      }
+    } else if (state.selectedType === 'TM') {
+      const previousOperations = JSON.stringify(target.tapeOperations ?? []);
+      target.tapeOperations = tmOperationPanel.readOperations();
+      if (JSON.stringify(target.tapeOperations) !== previousOperations) {
+        setHelp(
+          `${target.id} tape operations updated: ${formatTmOperations(target.tapeOperations) || '(none)'}.`,
           'success',
         );
       }
@@ -4117,26 +3803,7 @@ function findTransition(id) {
 }
 
 function setHelp(message, type = 'info') {
-  currentActivityMessage = message;
-  currentActivityType = type;
-  resetActivityPanel();
-}
-
-function resetActivityPanel() {
-  activityPanel.className = `activity-panel is-${currentActivityType}`;
-  activityTitle.textContent = getActivityTitle(currentActivityType);
-  activityMessage.textContent = currentActivityMessage;
-  activityDetails.hidden = true;
-  activityDetails.open = false;
-  activityImpactList.innerHTML = '';
-  activityActions.hidden = true;
-}
-
-function getActivityTitle(type) {
-  if (type === 'success') return 'Done';
-  if (type === 'warning') return 'Warning';
-  if (type === 'error') return 'Error';
-  return 'Status';
+  activity.setMessage(message, type);
 }
 
 function scheduleViewportRender() {

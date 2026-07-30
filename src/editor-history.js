@@ -45,6 +45,8 @@ export function createEditorSnapshot(editorState) {
     alphabet: editorState.alphabet,
     stackAlphabet: editorState.stackAlphabet,
     initialStackSymbol: editorState.initialStackSymbol,
+    tapeAlphabet: editorState.tapeAlphabet,
+    blankSymbol: editorState.blankSymbol,
     states: editorState.states,
     transitions: editorState.transitions,
   });

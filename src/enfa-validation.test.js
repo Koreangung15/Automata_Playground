@@ -25,3 +25,12 @@ test('rejects symbols outside the alphabet and epsilon', () => {
   });
   assert.deepEqual(result.errors.map(({ code }) => code), ['SYMBOL_OUTSIDE_ALPHABET']);
 });
+
+test('identifies the disconnected ENFA endpoint', () => {
+  const result = validateEnfa({
+    alphabet: ['a'],
+    states: [{ id: 'q0', isStart: true }],
+    transitions: [{ id: 'e0', from: 'q0', to: null, symbols: ['a'] }],
+  });
+  assert.deepEqual(result.errors[0].endpoints, ['to']);
+});

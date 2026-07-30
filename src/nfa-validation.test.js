@@ -31,4 +31,5 @@ test('rejects disconnected and alphabet-invalid NFA transitions', () => {
     result.errors.map(({ code }) => code),
     ['DISCONNECTED_TRANSITION', 'SYMBOL_OUTSIDE_ALPHABET'],
   );
+  assert.deepEqual(result.errors[0].endpoints, ['from', 'to']);
 });

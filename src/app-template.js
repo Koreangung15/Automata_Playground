@@ -68,6 +68,19 @@ export function createAppMarkup(automataTypes) {
             </div>
           </section>
 
+          <section id="tape-editor-section" class="panel-section symbols-section" hidden>
+            <h3>Tape Symbols</h3>
+            <div class="symbol-alphabet-group">
+              <h4>Alphabet <span>Γ</span></h4>
+              <div id="tape-alphabet-editor" class="alphabet-editor">
+                <div id="tape-alphabet-chips" class="alphabet-chips"></div>
+                <input id="tape-alphabet-input" type="text" aria-label="Add Tape Symbol" placeholder="Add Tape Symbol" autocomplete="off" />
+              </div>
+              <p id="tape-alphabet-error" class="alphabet-error" hidden></p>
+              <label>Blank Symbol <select id="blank-symbol-input" aria-label="Blank Symbol"></select></label>
+            </div>
+          </section>
+
           <section class="panel-section definition-panel" aria-label="Formal automaton definition">
             <div class="definition-header">
               <h2>Formal Definition</h2>
@@ -152,12 +165,24 @@ export function createAppMarkup(automataTypes) {
               <section class="execution-card execution-configuration-card">
               <h3>Configuration</h3>
               <div id="input-progress" class="input-progress" aria-label="Input progress"></div>
+              <div id="tm-configuration" class="tm-configuration" aria-label="TM instantaneous configuration" hidden></div>
               <section id="pda-stack-viewer" class="pda-stack-viewer" aria-label="PDA stack contents" hidden>
                 <div class="pda-stack-viewer-header">
                   <h3>Stack</h3>
                   <span id="pda-stack-viewer-status">Initial configuration</span>
                 </div>
                 <div id="pda-stack-configurations" class="pda-stack-configurations"></div>
+              </section>
+              <section id="tm-tape-viewer" class="tm-tape-viewer" aria-label="TM tape contents" hidden>
+                <div class="tm-tape-viewer-header">
+                  <h3>Tape</h3>
+                  <span id="tm-tape-viewer-status">Head at 0</span>
+                </div>
+                <div id="tm-tape-cells" class="tm-tape-cells"></div>
+                <div id="tm-computed-output" class="tm-computed-output" hidden>
+                  <span>Computed output</span>
+                  <strong></strong>
+                </div>
               </section>
               </section>
             </section>
@@ -186,6 +211,12 @@ export function createAppMarkup(automataTypes) {
           <p id="context-push-error" class="alphabet-error" hidden></p>
           <button id="context-add-stack-operation" class="pda-operation-add" type="button">+ Add operation</button>
           <small>Choose the input and popped stack top, then enter the string to push. Leave Push empty for ε.</small>
+        </fieldset>
+        <fieldset class="tm-operation-field" hidden>
+          <legend>Tape operations</legend>
+          <div id="context-tape-operations" class="tm-operation-rows"></div>
+          <button id="context-add-tape-operation" class="tm-operation-add" type="button">+ Add operation</button>
+          <small>Choose the symbol to read, the symbol to write, and an L or R head movement.</small>
         </fieldset>
         <label class="checkbox-row node-only">
           <input id="context-start" type="checkbox" /> Start state

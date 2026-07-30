@@ -45,6 +45,10 @@ test('rejects disconnected transitions and symbols outside the alphabet', () => 
   const codes = validateDfa(dfa).errors.map(({ code }) => code);
   assert.ok(codes.includes('DISCONNECTED_TRANSITION'));
   assert.ok(codes.includes('SYMBOL_OUTSIDE_ALPHABET'));
+  assert.deepEqual(
+    validateDfa(dfa).errors.find(({ code }) => code === 'DISCONNECTED_TRANSITION').endpoints,
+    ['from', 'to'],
+  );
 });
 
 test('validates input symbols and accepts the empty string', () => {
@@ -56,4 +60,3 @@ test('validates input symbols and accepts the empty string', () => {
   assert.equal(result.errors[0].index, 2);
   assert.equal(result.errors[0].symbol, 'x');
 });
-

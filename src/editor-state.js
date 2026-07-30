@@ -12,6 +12,8 @@ export function createExampleEditorState(type) {
     alphabet: example.alphabet,
     stackAlphabet: example.stackAlphabet ?? [],
     initialStackSymbol: example.initialStackSymbol ?? '',
+    tapeAlphabet: example.tapeAlphabet ?? [],
+    blankSymbol: example.blankSymbol ?? '',
     viewport: { ...defaultViewport },
     states: example.states,
     transitions: example.transitions,
@@ -91,14 +93,54 @@ const exampleFactories = {
       createPdaTransition(3, 1, 2, [{ input: 'ε', pop: 'Z', push: 'Z' }], 585, 280),
     ],
   }),
+  TM: () => ({
+    sampleInput: '1010',
+    alphabet: ['0', '1'],
+    tapeAlphabet: ['0', '1', '□'],
+    blankSymbol: '□',
+    states: [
+      createState(0, 180, 280, true, false),
+      createState(1, 450, 280, false, false),
+      createState(2, 720, 280, false, true),
+    ],
+    transitions: [
+      createTmTransition(0, 0, 0, [
+        { read: '0', write: '1', move: 'R' },
+        { read: '1', write: '0', move: 'R' },
+      ], 180, 145),
+      createTmTransition(1, 0, 1, [
+        { read: '□', write: '□', move: 'L' },
+      ], 315, 280),
+      createTmTransition(2, 1, 1, [
+        { read: '0', write: '0', move: 'L' },
+        { read: '1', write: '1', move: 'L' },
+      ], 450, 415),
+      createTmTransition(3, 1, 2, [
+        { read: '□', write: '□', move: 'R' },
+      ], 585, 280),
+    ],
+  }),
 };
 
 function createEmptyExample(type) {
-  return { type, alphabet: ['0', '1'], stackAlphabet: [], initialStackSymbol: '', states: [], transitions: [] };
+  return {
+    type,
+    alphabet: ['0', '1'],
+    stackAlphabet: [],
+    initialStackSymbol: '',
+    tapeAlphabet: [],
+    blankSymbol: '',
+    states: [],
+    transitions: [],
+  };
 }
 
 function createPdaTransition(index, fromIndex, toIndex, stackOperations, cx, cy) {
   return { ...createTransition(index, fromIndex, toIndex, [], cx, cy), stackOperations };
+}
+
+function createTmTransition(index, fromIndex, toIndex, tapeOperations, cx, cy) {
+  return { ...createTransition(index, fromIndex, toIndex, [], cx, cy), tapeOperations };
 }
 
 function createState(index, x, y, isStart, isAccept) {

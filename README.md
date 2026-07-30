@@ -1,240 +1,230 @@
 # Automata Playground
 
-브라우저에서 DFA, NFA, ENFA, PDA를 편집하고 실행해 볼 수 있는 SVG 기반 오토마타 플레이그라운드입니다. 현재는 시각적 편집과 실행 검증을 중심으로 동작하며, PDA는 비결정적 실행과 stack 시각화를 포함합니다.
+브라우저에서 DFA, NFA, ENFA, PDA, TM을 편집하고 실행하는 SVG 기반 오토마타 플레이그라운드입니다. PDA는 비결정적 configuration과 stack을, TM은 단일 tape, head, configuration 및 계산 결과를 시각화합니다.
 
 ## 현재 지원 범위
 
-- DFA, NFA, ENFA 편집과 실행
-- PDA 편집과 비결정적 실행
+- DFA, NFA, ENFA 편집·검증·실행
+- PDA 편집, 비결정적 실행, stack 시각화
+- 결정적 단일 tape TM 편집·검증·실행·계산 결과 판정
 - JSON 저장/불러오기
-- SVG 캔버스 기반 노드/전이 편집
-- Undo/Redo
-- MathJax 기반 수식 렌더링
+- SVG 캔버스 기반 state/transition 편집
+- Undo/Redo와 실행 Previous
+- MathJax 기반 Formal Definition 및 configuration 표시
+- Activity 패널을 통한 보수적인 삭제 Confirm/Cancel
+- 모델 및 오류 위치별 validation highlight
 
-TM은 로드맵에는 포함되어 있지만 아직 모델/편집/실행이 구현되지 않아 현재 선택 UI와 JSON import 허용 타입에서 제외되어 있습니다.
+## 화면 구성
 
-## 오늘 반영된 내용
+- 좌측: Elements, Input Symbols, PDA Stack Symbols 또는 TM Tape Symbols, Formal Definition
+- 중앙: Canvas와 Activity 패널
+- 우측: Execution controls, Input, Configuration, Tape/Stack viewer, Log
+- 좌우 열 경계는 드래그 또는 키보드로 조절할 수 있으며 폭은 local storage에 저장됩니다.
+- 처음 로드하거나 오토마타 종류를 바꾸면 캔버스에 Fit View를 적용합니다.
 
-### PDA 편집
+## Turing Machine 구현
 
-- 시작 화살표 태그를 `start [Z]` 형태로 표시
-- PDA 전이 태그를 `a [X → XX]` 형태로 표시
-- `->` 대신 실제 화살표 기호 `→` 사용
-- PDA 전용 stack 입력 패널 표시
-- stack alphabet을 chip 형태로 추가/삭제/수정
-- stack alphabet에 없는 문자는 입력 금지
-- Initial Stack Alphabet 항목 지원
-- 전이의 push 영역을 카드처럼 클릭해서 수정 가능
-- active push 편집 상태를 색으로 강조
-- stack alphabet 삭제 시 영향을 받는 stack operation을 먼저 표시하고, 확인 후 해당 operation만 제거
-- input alphabet 삭제 시 영향을 받는 transition symbol 또는 PDA stack operation을 먼저 표시하고, 확인 후 제거
+### 모델과 정지 의미론
 
-### PDA 실행
+TM은 다음 7-tuple을 사용합니다.
 
-- PDA를 표준 비결정적 모델로 실행
-- 여러 configuration을 동시에 추적
-- stack 상태를 실행 중 별도 뷰로 표시
-- 입력 문자열에서 현재 읽는 위치를 하이라이트
-- 더 이상 가능한 전이가 없으면 조기 종료
-- epsilon 관련 과도한 확장을 막기 위한 방어 제한 추가
-- 실행 결과를 패널 상단의 색상 배지로 표시
+\[
+M=(Q,\Sigma,\Gamma,\delta,q_0,B,F)
+\]
 
-### 실행 패널
+- \(\Sigma \subseteq \Gamma\)
+- \(B \in \Gamma\), \(B \notin \Sigma\)
+- \(\delta:Q\times\Gamma\rightharpoonup Q\times\Gamma\times\{L,R\}\)
+- 동일한 `(state, read symbol)`에는 operation이 0개 또는 1개만 존재하는 부분 결정 함수입니다.
+- 현재 `(state, read symbol)`에 적용할 operation이 없으면 정지합니다.
+- 정지한 state가 \(F\)에 속하면 Accepted, 아니면 Rejected입니다.
+- Accept state에도 outgoing operation을 둘 수 있으며, accept state에 진입했다는 이유만으로 즉시 정지하지 않습니다.
+- 실행 제한에 도달해 정지 여부를 판단하지 못하면 Unknown입니다.
 
-- `Animation` 패널명을 `Execution`으로 변경
-- 입력, configuration, animation tool, log를 카드 단위로 재배치
-- PDA stack 표시 영역 추가
-- 실행 결과 상태를 `Ready`, `Running`, `Accepted`, `Rejected`, `Unknown` 등으로 구분
+### Tape와 configuration
 
-### 레이아웃
+- Tape는 nonblank cell만 저장하는 sparse `Map<position, symbol>`로 구현되어 음수 위치를 지원합니다.
+- 읽지 않은 위치는 지정된 Blank symbol로 해석합니다.
+- Transition operation은 `[read → write]move` 형식으로 표시합니다.
+- Configuration은 MathJax 수식으로 표시하며 현재 head 위치에 state를 삽입해 표현합니다.
+- Tape viewer는 head와 모든 nonblank 위치를 포함하도록 동적으로 확장됩니다.
+- 유효 symbol 영역 양쪽에 균형 잡힌 Blank 여백을 배치합니다.
+- 실행 중에는 head가 viewport 중앙에 남도록 tape scroll이 자동 추적합니다.
 
-- 좌측 Elements/Definition, 중앙 Canvas, 우측 Execution의 3열 구조
-- Formal Definition은 좌측 패널 하단에 배치하여 모델 구성 정보를 편집 요소와 함께 확인
-- 열 경계 드래그로 폭 조절 가능
-- 캔버스와 실행 패널이 서로 과도하게 잠식하지 않도록 반응형 배치
-- 처음 로드할 때와 오토마타 전환 시 Fit View 자동 적용
-- 캔버스 상단에 Activity 패널을 고정 배치하여 상태 메시지, 경고, 삭제 확인 액션을 표시
+### Turing-computable 결과
 
-### 편집 삭제 정책
+TM이 Accepted인 것과 tape가 \(\Sigma^*\)의 계산 결과를 나타내는지를 별도로 판정합니다.
 
-- 다른 객체를 함께 삭제하지 않는 작업은 바로 적용
-  - 예: 연결 transition이 없는 state 삭제, transition 단독 삭제, 사용되지 않는 alphabet symbol 삭제
-- 다른 객체나 operation을 함께 제거해야 하는 작업은 Activity 패널에서 먼저 확인
-  - state 삭제 시 연결된 transition이 있으면 state와 transition을 하이라이트하고 확인 후 함께 삭제
-  - input alphabet symbol 삭제 시 해당 transition symbol 또는 PDA stack operation을 하이라이트하고 확인 후 제거
-  - stack alphabet symbol 삭제 시 해당 PDA stack operation을 하이라이트하고 확인 후 제거
-- symbol/stack alphabet 삭제는 transition 자체를 삭제하지 않고, 영향을 받는 symbol 또는 stack operation만 제거
+Accepted 상태에서 다음 조건을 모두 만족하면 Computable입니다.
 
-### Activity 패널 polish
+- nonblank tape가 비어 있으면 결과는 \(\varepsilon\)
+- 비어 있지 않으면 head가 첫 번째 nonblank cell을 가리킴
+- 첫 번째 cell부터 마지막 nonblank cell까지 빈틈없이 연속됨
+- 결과 구간의 모든 symbol이 input alphabet \(\Sigma\)에 속함
 
-- 삭제 확인 메시지를 짧고 일관된 문구로 정리
-- 삭제 영향 목록을 대상과 작업 내용이 분리되어 보이도록 개선
-- 삭제 확인 취소 시 변경이 없었다는 상태 메시지 표시
-- input/stack alphabet 삭제로 영향을 받는 PDA stack operation은 transition 전체가 아니라 해당 operation만 강조
-- PDA 전이 라벨을 operation 단위로 나누어 삭제 영향 highlight를 더 정확히 표시
-- Activity 목록의 긴 텍스트가 패널 레이아웃을 깨지 않도록 스타일 보강
+결과 배지는 다음 문구를 사용합니다.
 
-### 실행 로그 polish
+- `Accepted & Computable`
+- `Accepted & Non-computable`
+- `Rejected`
+- `Unknown`
 
-- 실행 로그를 간결한 step trace 중심으로 정리
-- 각 step 사이에 빈 줄을 넣어 가독성 개선
-- 내부 `edge-*`, `op*` ID는 사용자가 캔버스에서 직접 확인하기 어려우므로 로그에서 제거
-- DFA/NFA/ENFA 로그는 읽은 심볼과 상태 변화 중심으로 표시
-- PDA 로그는 configuration 변화와 stack operation만 표시
-- PDA move 결과에 operation index를 내부적으로 포함하여 필요한 UI 개선의 기반 마련
+### Tape alphabet과 Blank 편집
 
-### 접근성/조작성
+- Tape Symbols는 TM에서만 표시합니다.
+- Blank 선택지는 \(\Gamma-\Sigma\)에 속한 symbol만 제공합니다.
+- 현재 Blank로 지정된 tape symbol을 삭제하면 다른 symbol을 자동 지정하지 않고 Blank를 미지정 상태로 둡니다.
+- 이후 Validate/Run에서 `MISSING_BLANK_SYMBOL` 오류로 실행을 차단합니다.
+- tape symbol 삭제가 input symbol, Blank 또는 operation에 영향을 주면 Activity에서 대상을 먼저 강조하고 Confirm/Cancel을 받습니다.
+- 삭제를 확인해도 transition 자체는 유지하며 영향받은 tape operation만 제거합니다.
 
-- Tab 순회에서 MathJax 요소 제외
-- 화살표 키가 캔버스가 아닌 다른 텍스트 입력으로 새지 않도록 포커스 관리
-- 특정 패널의 활성 입력 상태를 시각적으로 강조
+### TM validation highlight
 
-## 다음 세션에서 할 일
+- 시작 state가 없으면 State 도구와 캔버스를, 여러 개면 해당 state들을 강조
+- 연결되지 않은 transition은 edge와 잘못된 endpoint를 강조
+- `Σ`의 symbol이 `Γ`에 없으면 Tape Symbols 영역과 해당 input symbol chip을 강조
+- Blank 미지정 또는 잘못된 Blank는 Blank select와 관련 symbol 영역을 강조
+- Blank가 `Σ`에도 있으면 Blank select, input symbol chip, tape symbol chip을 강조
+- operation이 없으면 해당 edge와 `Add operation` 버튼을 강조
+- 잘못된 read/write/move는 operation과 정확한 control을 강조
+- 동일한 `(state, read)` operation이 중복되면 충돌한 양쪽 operation과 Read control을 강조
+- 실행 input에 `Σ` 밖의 문자가 있으면 String 입력란과 정확한 tape cell/index를 강조
+- 긴 input의 오류 cell이 화면 밖에 있으면 첫 번째 오류 위치로 자동 scroll
 
-- TM 계획 수립
-  - tape alphabet, blank symbol, head movement, transition format, halting semantics 결정
-  - JSON schema 확장 범위 결정
-  - validation/engine/editor/UI 구현 순서 확정
-- TM 계획 이후 구현 착수 여부 결정
-- PDA 전이 편집 UX 추가 개선 여부 검토
+## PDA 구현
 
-## 다음 세션 인수인계
+- 표준 비결정적 PDA로 여러 configuration을 동시에 추적합니다.
+- Stack Symbols와 Initial Stack Symbol을 편집할 수 있습니다.
+- Operation은 input/pop/push 단위로 편집하며 push는 \(\varepsilon\)을 허용합니다.
+- 실행 중 각 configuration의 stack과 현재 input 위치를 표시합니다.
+- 가능한 operation이 없으면 조기 종료하고, 과도한 epsilon 확장은 방어 제한 후 Unknown으로 처리합니다.
+- Stack/Input symbol 삭제로 operation이 영향을 받으면 Activity에서 대상 operation을 먼저 강조하고 확인 후 제거합니다.
+- validation error와 growing epsilon cycle warning은 operation 및 개별 field 단위로 표시합니다.
 
-현재 개발 방향은 “캔버스 중심 편집 경험을 유지하면서, 기존 DFA/NFA/ENFA/PDA 기능을 안정화한 뒤 새 기능을 추가”하는 것입니다.
+## 공통 편집 정책
 
-### 유지하기로 한 정책
+- 다른 객체에 영향이 없는 삭제는 즉시 적용합니다.
+- 다른 state, transition, symbol 또는 operation도 사라지는 삭제는 Activity에서 영향을 강조하고 Confirm/Cancel을 받습니다.
+- alphabet 삭제 때문에 transition 전체를 자동 삭제하지 않고 해당 symbol 또는 operation만 제거합니다.
+- 같은 방향의 state pair에는 transition 하나만 유지합니다. PDA/TM의 여러 규칙은 transition 내부 operation 목록으로 표현합니다.
+- Activity에는 짧은 상태와 삭제 확인을, Execution Log에는 간결한 step trace를 표시합니다.
 
-- TM은 아직 선택 UI와 JSON import 허용 타입에서 제외합니다.
-- E2E 테스트는 현재 도입하지 않습니다. Playwright 등은 브라우저 바이너리 용량과 설치/실행 시간이 커서, 현 단계에서는 단위 테스트와 수동 확인을 우선합니다.
-- 다른 객체나 operation이 함께 사라지는 삭제는 Activity 패널에서 먼저 확인합니다.
-  - state 삭제 시 연결 transition이 있으면 confirm + 삭제 영향 highlight
-  - input alphabet symbol 삭제 시 transition symbol 또는 PDA stack operation 영향 confirm
-  - stack alphabet symbol 삭제 시 PDA stack operation 영향 confirm
-- transition 자체는 symbol/stack alphabet 삭제 때문에 자동 삭제하지 않습니다. 영향을 받는 symbol 또는 operation만 제거합니다.
-- JSON import는 `format: "automata-playground"`, `version: 1` strict schema로 유지합니다.
+## JSON 저장 형식
 
-### 최근 UI 구조
+JSON은 `format: "automata-playground"`, `version: 1`인 strict schema입니다.
 
-- 좌측 패널: Elements, Symbols, PDA Stack Alphabets, Formal Definition
-- 중앙: Canvas, Activity 패널
-- 우측: Execution, Run Controls, Configuration, Log
-- Activity 패널은 상태 메시지, 경고, 오류, 삭제 confirm을 담당합니다.
-- 삭제 영향 highlight는 validation error highlight와 별도 스타일을 사용합니다.
+공통으로 다음 정보를 저장합니다.
 
-### 다음 작업 후보
+- automaton type과 format version
+- input alphabet
+- state와 start/accept 속성
+- transition과 canvas geometry
+- viewport
 
-1. TM 설계
-   - tape alphabet, blank symbol, head movement, transition format, halting semantics 결정
-   - JSON schema 확장과 UI 노출 시점 결정
-   - validation, engine, editor state, IO, UI 순서로 나누어 구현 계획 수립
+PDA는 `stackAlphabet`, `initialStackSymbol`, `stackOperations`를 추가로 저장합니다. TM은 `tapeAlphabet`, `blankSymbol`, `tapeOperations`를 추가로 저장합니다.
 
-2. PDA operation validation UX 개선
-   - transition 단위 highlight를 넘어 context menu 내부 operation row 단위 오류 표시 검토
+Load 시 지원하지 않는 field/type/version, 잘못된 ID 및 endpoint, type에 맞지 않는 operation, alphabet 범위를 벗어난 symbol 등을 거부합니다. 모델의 실행 가능성, transition completeness, 결정성 및 runtime warning은 Load가 아니라 Validate 단계에서 다룹니다.
 
-3. 실행 로그 추가 조정
-   - 실제 사용 중 너무 길거나 짧은 로그가 있으면 표현만 추가 조정
-   - Activity 패널은 짧은 상태, Execution Log는 간결한 trace로 유지
+## 프로젝트 구조
 
-## 기본 사용법
+- `src/main.js`: 앱 조립, 그래프 상호작용, 편집 UI와 실행 화면 연결
+- `src/app-template.js`: 초기 DOM 템플릿
+- `src/styles.css`: 레이아웃, highlight, viewer 스타일
+- `src/automaton-runtime.js`: 모델별 validation/create/step adapter
+- `src/execution-session.js`: Previous를 위한 실행 snapshot
+- `src/execution-presentation.js`: frame, trace, configuration, 결과 배지 표현
+- `src/validation-highlights.js`: 오류·경고 위치 수집과 조회
+- `src/formal-definition.js`: Formal Definition과 MathJax 렌더링
+- `src/activity-panel.js`: 상태 메시지와 삭제 Confirm/Cancel
+- `src/column-layout.js`: 열 크기 조절과 저장
+- `src/pda-operation-panel.js`: PDA operation 편집
+- `src/tm-operation-panel.js`: TM operation 편집
+- `src/tm-editor.js`: tape symbol 삭제 영향 분석과 반영
+- `src/tm-validation.js`: TM 구조 및 결정성 검증
+- `src/tm-engine.js`: sparse tape 실행과 계산 결과 판정
+- `src/automaton-io.js`: strict JSON 입출력
+- `src/editor-state.js`, `src/editor-history.js`: 편집 상태와 Undo/Redo
+- `src/*-validation.js`, `src/*-engine.js`: 각 모델의 검증 및 실행
 
-1. 상단에서 오토마타 종류를 선택합니다.
-2. 좌측 패널에서 상태, 전이, 시작/종료 조건을 편집합니다.
-3. PDA의 경우 stack alphabet과 initial stack symbol을 먼저 설정합니다.
-4. 입력 문자열을 넣고 `Run` 또는 `Step`으로 실행합니다.
-5. 필요하면 `Save`/`Load`로 JSON 파일을 주고받습니다.
+## 실행과 테스트
 
-## 실행
-
-필요한 환경:
-
-- Node.js
-- npm
-
-설치와 실행:
+필요한 환경은 Node.js와 npm입니다.
 
 ```bash
 npm install
 npm run dev
 ```
 
-PowerShell 환경에서 `npm` 실행이 막히면 `npm.cmd`를 사용합니다.
-
-```powershell
-npm.cmd install
-npm.cmd run dev
-```
-
 자주 쓰는 명령:
 
 ```bash
-npm run dev
 npm test
 npm run build
 npm run preview
 ```
 
-## 저장 형식
+현재 기준선:
 
-`Save`는 `automata-<type>.json` 형식의 파일을 생성합니다. 파일에는 다음 정보가 들어갑니다.
+- Node.js test runner: 23개 test file 통과
+- Vite production build 통과
+- JavaScript 구문 검사 통과
+- `git diff --check` 통과
+- 브라우저 E2E 테스트는 도입하지 않았으며 UI 흐름은 수동 smoke test 대상으로 유지
 
-- 오토마타 종류와 버전
-- 상태 목록, 시작 상태, 종료 상태
-- 전이 정보
-- PDA인 경우 stack alphabet, initial stack symbol, stack operation
-- 현재 캔버스 뷰 상태
+## 다음 세션에서 이어갈 작업
 
-### JSON import 검증 정책
+### 1. 현재 변경사항 checkpoint
 
-현재 JSON 포맷은 `format: "automata-playground"`, `version: 1`인 strict schema로 취급합니다. Load 시점에는 파일이 앱 내부 편집 상태를 깨뜨리지 않도록, 모델의 이론적 유효성보다 먼저 에디터 불변식을 검증합니다.
+- 이번 작업은 아직 커밋하지 않은 상태입니다.
+- TM 구현과 기존 모델 리팩터링이 함께 포함되어 있으므로 작업 내용을 검토한 뒤 checkpoint commit을 남깁니다.
+- 사용자가 직접 commit하기로 했으므로 자동으로 commit하지 않습니다.
 
-Import에서 거부하는 대표적인 경우는 다음과 같습니다.
+### 2. Blank 미지정 상태의 Save/Load 정책 확정
 
-- 지원하지 않는 타입 또는 버전
-- 저장 포맷에 정의되지 않은 임의 필드
-- 중복되거나 비어 있는 state/transition ID
-- 두 개 이상의 start state
-- 존재하지 않는 state를 참조하는 transition
-- 같은 방향의 state pair를 중복 연결하는 transition
-- alphabet 밖의 transition symbol
-- 같은 transition 안의 중복 symbol
-- input alphabet 또는 stack alphabet에 epsilon을 직접 포함하는 경우
-- 타입에 맞지 않는 필드
-  - DFA/NFA/ENFA transition에 `stackOperations`가 있는 경우
-  - PDA transition의 일반 `symbols`에 값이 들어 있는 경우
-- PDA `initialStackSymbol`, `stackOperations.input/pop/push`가 stack/input alphabet 범위를 벗어나는 경우
+- 편집 중에는 Blank가 비어 있는 임시 invalid state를 허용합니다.
+- Validate/Run은 이를 `MISSING_BLANK_SYMBOL`로 차단합니다.
+- strict JSON Load는 유효한 한 글자 Blank와 \(\Gamma\) 포함 여부를 요구합니다.
+- 따라서 Blank 미지정 상태에서 Save를 허용할지, Save도 validation으로 차단할지 결정하고 동작과 문구를 일치시켜야 합니다.
 
-반대로 DFA의 transition completeness, NFA/ENFA/PDA의 실행 가능성, PDA epsilon cycle warning처럼 오토마타 모델 자체의 유효성은 import 단계가 아니라 각 모델 검증 단계에서 처리합니다.
+### 3. 브라우저 수동 smoke test
 
-## 프로젝트 구조
+자동 E2E를 추가하기 전에 다음 흐름을 실제 브라우저에서 확인합니다.
 
-- `src/main.js`: UI 이벤트, 렌더링, 실행 흐름
-- `src/app-template.js`: 초기 DOM 템플릿
-- `src/styles.css`: 레이아웃과 패널 스타일
-- `src/editor-state.js`: 편집 상태
-- `src/editor-history.js`: Undo/Redo
-- `src/graph-model.js`: 그래프 모델
-- `src/graph-geometry.js`: 노드/전이 기하 계산
-- `src/dfa-validation.js`, `src/nfa-validation.js`, `src/enfa-validation.js`, `src/pda-validation.js`: 모델 검증
-- `src/dfa-engine.js`, `src/nfa-engine.js`, `src/enfa-engine.js`, `src/pda-engine.js`: 실행 엔진
-- `src/automaton-io.js`: JSON 입출력
-- `src/svg-utils.js`: SVG 헬퍼
+- DFA/NFA/ENFA/PDA/TM 전환과 각 예제 로드
+- TM Tape Symbols/Blank 편집 및 삭제 Confirm/Cancel
+- TM operation 추가·삭제와 read/write/move 변경
+- TM Run/Step/Previous/Stop 및 L/R 이동, 음수 tape 위치
+- 장거리 실행 중 tape head 자동 추적
+- 긴 input에서 잘못된 문자 cell 자동 scroll과 highlight
+- Accepted & Computable / Accepted & Non-computable / Rejected / Unknown 배지
+- PDA operation 편집과 stack configuration
+- Undo/Redo, JSON Save/Load, Formal Definition
+- state/input/stack/tape symbol 삭제 영향 highlight
+- 열 크기 조절과 반응형 레이아웃
 
-## 테스트
+### 4. smoke test에서 우선 확인할 경계 사례
 
-Node.js 기본 테스트 러너로 검증합니다.
+- 빈 input과 \(\varepsilon\) 계산 결과
+- head가 첫 nonblank cell에 없거나 output 중간에 Blank가 있는 경우
+- tape-only work symbol이 최종 output에 남은 경우
+- accept state에 outgoing operation이 있는 경우
+- 현재 `(state, read)` operation이 없어 accept/reject로 정지하는 경우
+- Blank symbol 삭제 후 재지정
+- 여러 input 오류 또는 여러 결정성 충돌이 동시에 발생하는 경우
 
-```bash
-npm test
-```
+### 5. 후속 개선 후보
 
-현재는 JSON 입출력, 편집 상태, DFA/NFA/ENFA/PDA 검증과 실행 흐름에 대한 단위 테스트가 포함되어 있습니다.
+- DOM 수준의 operation panel 및 validation highlight 테스트 보강
+- `main.js`에서 tape viewer와 validation UI 연결 책임 추가 분리
+- 수동 smoke test에서 재현되는 UI 문제 우선 수정
+- 필요성이 확인되면 가벼운 브라우저 E2E 범위를 별도 검토
 
-브라우저 UI E2E 테스트는 현재 포함하지 않습니다. Playwright 같은 E2E 도구는 브라우저 바이너리 다운로드와 의존성 설치 용량이 크고, 설치/실행 시간이 길어 현재 프로젝트 규모에서는 유지 비용이 더 크다고 판단했습니다. UI 흐름은 우선 단위 테스트와 수동 확인으로 검증합니다.
+## 다음 세션 인수인계 원칙
 
-## 기술 스택
-
-- Vanilla JavaScript (ES modules)
-- Vite
-- SVG
-- MathJax
-- Node.js test runner
+- TM의 정지 의미론은 “정의되지 않은 operation에서 정지 후 \(F\) 여부로 accept/reject”를 유지합니다.
+- Accept state 진입 즉시 정지시키지 않습니다.
+- TM head movement는 `L`과 `R`만 지원합니다.
+- TM transition 함수는 partial deterministic이며 `(state, read)`별 operation은 0개 또는 1개입니다.
+- Computable 판정은 Accepted 판정과 분리합니다.
+- 보수적 삭제 Confirm/Cancel과 영향 대상 highlight 정책을 유지합니다.
+- E2E 도입 전까지 단위 테스트, production build, 수동 smoke test를 기준선으로 사용합니다.

@@ -1,4 +1,4 @@
-export const automataTypes = ['DFA', 'NFA', 'ENFA', 'PDA'];
+export const automataTypes = ['DFA', 'NFA', 'ENFA', 'PDA', 'TM'];
 
 // Geometry values use SVG board units unless the name explicitly ends in Px.
 export const nodeRadius = 48;

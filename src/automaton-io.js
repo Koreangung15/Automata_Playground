@@ -14,6 +14,10 @@ export function serializeAutomaton(editorState) {
         stackAlphabet: [...(editorState.stackAlphabet ?? [])],
         initialStackSymbol: editorState.initialStackSymbol ?? '',
       } : {}),
+      ...(editorState.selectedType === 'TM' ? {
+        tapeAlphabet: [...(editorState.tapeAlphabet ?? [])],
+        blankSymbol: editorState.blankSymbol ?? '',
+      } : {}),
       states: editorState.states.map(copyState),
       transitions: editorState.transitions.map(copyTransition),
     },
@@ -44,8 +48,16 @@ export function parseAutomatonJson(source, allowedTypes) {
   validateAutomatonFields(automaton);
   validateAlphabet(automaton.alphabet);
   validatePdaFields(automaton);
+  validateTmFields(automaton);
   validateStates(automaton.states);
-  validateTransitions(automaton.transitions, automaton.states, automaton.alphabet, automaton.type, automaton.stackAlphabet ?? []);
+  validateTransitions(
+    automaton.transitions,
+    automaton.states,
+    automaton.alphabet,
+    automaton.type,
+    automaton.stackAlphabet ?? [],
+    automaton.tapeAlphabet ?? [],
+  );
   validateViewport(document.viewport);
 
   return {
@@ -54,6 +66,10 @@ export function parseAutomatonJson(source, allowedTypes) {
     ...(automaton.type === 'PDA' ? {
       stackAlphabet: [...(automaton.stackAlphabet ?? [])],
       initialStackSymbol: automaton.initialStackSymbol ?? '',
+    } : {}),
+    ...(automaton.type === 'TM' ? {
+      tapeAlphabet: [...(automaton.tapeAlphabet ?? [])],
+      blankSymbol: automaton.blankSymbol ?? '',
     } : {}),
     states: automaton.states.map(copyState),
     transitions: automaton.transitions.map(copyTransition),
@@ -64,9 +80,15 @@ export function parseAutomatonJson(source, allowedTypes) {
 function validateAutomatonFields(automaton) {
   const commonKeys = ['type', 'alphabet', 'states', 'transitions'];
   const pdaKeys = ['stackAlphabet', 'initialStackSymbol'];
+  const tmKeys = ['tapeAlphabet', 'blankSymbol'];
+  const modelKeys = automaton.type === 'PDA'
+    ? pdaKeys
+    : automaton.type === 'TM'
+      ? tmKeys
+      : [];
   assertKnownKeys(
     automaton,
-    automaton.type === 'PDA' ? [...commonKeys, ...pdaKeys] : commonKeys,
+    [...commonKeys, ...modelKeys],
     'Automaton',
   );
 }
@@ -110,6 +132,40 @@ function validateStackAlphabet(stackAlphabet) {
   }
 }
 
+function validateTmFields(automaton) {
+  if (automaton.type !== 'TM') return;
+
+  validateTapeAlphabet(automaton.tapeAlphabet);
+  if (typeof automaton.blankSymbol !== 'string' ||
+      Array.from(automaton.blankSymbol).length !== 1) {
+    throw new Error('TM blank symbol must be one character.');
+  }
+  if (!automaton.tapeAlphabet.includes(automaton.blankSymbol)) {
+    throw new Error('TM blank symbol must belong to the tape alphabet.');
+  }
+  if (automaton.alphabet.includes(automaton.blankSymbol)) {
+    throw new Error('TM blank symbol must not belong to the input alphabet.');
+  }
+  const tapeSymbols = new Set(automaton.tapeAlphabet);
+  if (automaton.alphabet.some((symbol) => !tapeSymbols.has(symbol))) {
+    throw new Error('TM input alphabet must be contained in the tape alphabet.');
+  }
+}
+
+function validateTapeAlphabet(tapeAlphabet) {
+  if (!Array.isArray(tapeAlphabet) ||
+      new Set(tapeAlphabet).size !== tapeAlphabet.length) {
+    throw new Error('Tape alphabet must be an array of unique symbols.');
+  }
+  if (tapeAlphabet.some((symbol) =>
+    typeof symbol !== 'string' || Array.from(symbol).length !== 1)) {
+    throw new Error('Every tape alphabet symbol must be one character.');
+  }
+  if (epsilonAliases.some((epsilon) => tapeAlphabet.includes(epsilon))) {
+    throw new Error('Epsilon must not be included in the tape alphabet.');
+  }
+}
+
 function validateStates(states) {
   if (!Array.isArray(states)) throw new Error('States must be an array.');
   assertUniqueIds(states, 'state');
@@ -131,12 +187,20 @@ function validateStates(states) {
   });
 }
 
-function validateTransitions(transitions, states, alphabet, automatonType, stackAlphabet = []) {
+function validateTransitions(
+  transitions,
+  states,
+  alphabet,
+  automatonType,
+  stackAlphabet = [],
+  tapeAlphabet = [],
+) {
   if (!Array.isArray(transitions)) throw new Error('Transitions must be an array.');
   assertUniqueIds(transitions, 'transition');
   const stateIds = new Set(states.map(({ id }) => id));
   const alphabetSet = new Set(alphabet);
   const stackAlphabetSet = new Set(stackAlphabet);
+  const tapeAlphabetSet = new Set(tapeAlphabet);
   if (automatonType === 'ENFA') alphabetSet.add(epsilonSymbol);
   const connectedPairs = new Set();
 
@@ -146,6 +210,8 @@ function validateTransitions(transitions, states, alphabet, automatonType, stack
       transition,
       automatonType === 'PDA'
         ? ['id', 'from', 'to', 'symbols', 'stackOperations', 'x1', 'y1', 'cx', 'cy', 'x2', 'y2']
+        : automatonType === 'TM'
+          ? ['id', 'from', 'to', 'symbols', 'tapeOperations', 'x1', 'y1', 'cx', 'cy', 'x2', 'y2']
         : ['id', 'from', 'to', 'symbols', 'x1', 'y1', 'cx', 'cy', 'x2', 'y2'],
       `Transition ${transition.id}`,
     );
@@ -171,11 +237,13 @@ function validateTransitions(transitions, states, alphabet, automatonType, stack
     if (transition.symbols !== undefined && !Array.isArray(transition.symbols)) {
       throw new Error(`Transition ${transition.id} symbols must be an array.`);
     }
-    if (automatonType !== 'PDA' && (!Array.isArray(transition.symbols) ||
+    if (automatonType !== 'PDA' && automatonType !== 'TM' &&
+        (!Array.isArray(transition.symbols) ||
         transition.symbols.some((symbol) => !alphabetSet.has(symbol)))) {
       throw new Error(`Transition ${transition.id} contains an invalid symbol.`);
     }
-    if (automatonType !== 'PDA' && new Set(transition.symbols).size !== transition.symbols.length) {
+    if (automatonType !== 'PDA' && automatonType !== 'TM' &&
+        new Set(transition.symbols).size !== transition.symbols.length) {
       throw new Error(`Transition ${transition.id} contains duplicate symbols.`);
     }
     if (automatonType !== 'PDA' && transition.stackOperations !== undefined) {
@@ -190,11 +258,48 @@ function validateTransitions(transitions, states, alphabet, automatonType, stack
     if (automatonType === 'PDA') {
       validateStackOperations(transition.stackOperations, transition.id, alphabetSet, stackAlphabetSet);
     }
+    if (automatonType === 'TM' && (transition.symbols ?? []).length > 0) {
+      throw new Error(`TM transition ${transition.id} must not contain symbols outside tape operations.`);
+    }
+    if (automatonType === 'TM' && !Array.isArray(transition.tapeOperations)) {
+      throw new Error(`Transition ${transition.id} must contain tape operations.`);
+    }
+    if (automatonType === 'TM') {
+      validateTapeOperations(
+        transition.tapeOperations,
+        transition.id,
+        tapeAlphabetSet,
+      );
+    }
     assertFiniteNumbers(
       transition,
       ['x1', 'y1', 'cx', 'cy', 'x2', 'y2'],
       `Transition ${transition.id}`,
     );
+  });
+}
+
+function validateTapeOperations(tapeOperations, transitionId, tapeAlphabetSet) {
+  tapeOperations.forEach((operation, index) => {
+    if (!isPlainObject(operation)) {
+      throw new Error(`Transition ${transitionId} has an invalid tape operation at index ${index}.`);
+    }
+    assertKnownKeys(
+      operation,
+      ['read', 'write', 'move'],
+      `Transition ${transitionId} tape operation ${index}`,
+    );
+    if (typeof operation.read !== 'string' ||
+        !tapeAlphabetSet.has(operation.read)) {
+      throw new Error(`Transition ${transitionId} reads a symbol outside the tape alphabet.`);
+    }
+    if (typeof operation.write !== 'string' ||
+        !tapeAlphabetSet.has(operation.write)) {
+      throw new Error(`Transition ${transitionId} writes a symbol outside the tape alphabet.`);
+    }
+    if (operation.move !== 'L' && operation.move !== 'R') {
+      throw new Error(`Transition ${transitionId} has an invalid head movement.`);
+    }
   });
 }
 
@@ -272,6 +377,7 @@ function copyTransition(transition) {
     to: transition.to,
     symbols: [...(transition.symbols ?? [])],
     ...(transition.stackOperations ? { stackOperations: transition.stackOperations.map((operation) => ({ ...operation })) } : {}),
+    ...(transition.tapeOperations ? { tapeOperations: transition.tapeOperations.map((operation) => ({ ...operation })) } : {}),
     x1: transition.x1,
     y1: transition.y1,
     cx: transition.cx,

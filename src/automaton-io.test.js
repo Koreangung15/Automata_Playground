@@ -41,6 +41,34 @@ const pdaState = {
   }],
 };
 
+const tmState = {
+  selectedType: 'TM',
+  alphabet: ['0', '1'],
+  tapeAlphabet: ['0', '1', '□'],
+  blankSymbol: '□',
+  viewport: { x: 0, y: 0, width: 900, height: 560 },
+  states: [
+    { id: 'node-0', label: 'q_0', x: 10, y: 20, isStart: true, isAccept: false },
+    { id: 'node-1', label: 'q_1', x: 110, y: 20, isStart: false, isAccept: true },
+  ],
+  transitions: [{
+    id: 'edge-0',
+    from: 'node-0',
+    to: 'node-1',
+    symbols: [],
+    tapeOperations: [
+      { read: '0', write: '1', move: 'R' },
+      { read: '□', write: '□', move: 'L' },
+    ],
+    x1: 1,
+    y1: 2,
+    cx: 3,
+    cy: 4,
+    x2: 5,
+    y2: 6,
+  }],
+};
+
 test('round-trips persisted automaton data', () => {
   const result = parseAutomatonJson(serializeAutomaton(editorState), ['DFA']);
   assert.deepEqual(result, editorState);
@@ -49,6 +77,11 @@ test('round-trips persisted automaton data', () => {
 test('round-trips PDA stack metadata and operations', () => {
   const result = parseAutomatonJson(serializeAutomaton(pdaState), ['PDA']);
   assert.deepEqual(result, pdaState);
+});
+
+test('round-trips TM tape metadata and operations', () => {
+  const result = parseAutomatonJson(serializeAutomaton(tmState), ['TM']);
+  assert.deepEqual(result, tmState);
 });
 
 test('rejects malformed JSON and unknown state references', () => {
@@ -106,6 +139,15 @@ test('rejects unsupported PDA stack operation fields', () => {
   assert.throws(
     () => parseAutomatonJson(JSON.stringify(document), ['PDA']),
     /stack operation 0 contains an unsupported field: note/,
+  );
+});
+
+test('rejects unsupported TM tape operation fields', () => {
+  const document = JSON.parse(serializeAutomaton(tmState));
+  document.automaton.transitions[0].tapeOperations[0].note = 'invalid';
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(document), ['TM']),
+    /tape operation 0 contains an unsupported field: note/,
   );
 });
 
@@ -212,6 +254,13 @@ test('rejects handwritten JSON with type-inconsistent transition fields', () => 
     () => parseAutomatonJson(JSON.stringify(pdaDocument), ['PDA']),
     /must not contain input symbols/,
   );
+
+  const tmDocument = JSON.parse(serializeAutomaton(tmState));
+  tmDocument.automaton.transitions[0].symbols = ['0'];
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(tmDocument), ['TM']),
+    /must not contain symbols outside tape operations/,
+  );
 });
 
 test('rejects handwritten PDA JSON with invalid initial stack symbol', () => {
@@ -235,5 +284,51 @@ test('rejects handwritten PDA JSON with invalid stack operations', () => {
   assert.throws(
     () => parseAutomatonJson(JSON.stringify(document), ['PDA']),
     /pushes a symbol outside/,
+  );
+});
+
+test('rejects handwritten TM JSON with invalid tape metadata', () => {
+  const missingInputSymbol = JSON.parse(serializeAutomaton(tmState));
+  missingInputSymbol.automaton.tapeAlphabet = ['0', '□'];
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(missingInputSymbol), ['TM']),
+    /input alphabet must be contained/,
+  );
+
+  const blankInInput = JSON.parse(serializeAutomaton(tmState));
+  blankInInput.automaton.alphabet.push('□');
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(blankInInput), ['TM']),
+    /blank symbol must not belong/,
+  );
+
+  const blankOutsideTape = JSON.parse(serializeAutomaton(tmState));
+  blankOutsideTape.automaton.blankSymbol = 'B';
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(blankOutsideTape), ['TM']),
+    /blank symbol must belong/,
+  );
+});
+
+test('rejects handwritten TM JSON with invalid tape operations', () => {
+  const invalidRead = JSON.parse(serializeAutomaton(tmState));
+  invalidRead.automaton.transitions[0].tapeOperations[0].read = 'X';
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(invalidRead), ['TM']),
+    /reads a symbol outside/,
+  );
+
+  const invalidWrite = JSON.parse(serializeAutomaton(tmState));
+  invalidWrite.automaton.transitions[0].tapeOperations[0].write = 'X';
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(invalidWrite), ['TM']),
+    /writes a symbol outside/,
+  );
+
+  const invalidMove = JSON.parse(serializeAutomaton(tmState));
+  invalidMove.automaton.transitions[0].tapeOperations[0].move = 'S';
+  assert.throws(
+    () => parseAutomatonJson(JSON.stringify(invalidMove), ['TM']),
+    /invalid head movement/,
   );
 });

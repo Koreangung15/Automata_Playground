@@ -51,3 +51,26 @@ test('limits retained snapshots', () => {
   assert.equal(history.entries.length, 3);
   assert.deepEqual(undoEditorHistory(history).alphabet, ['3']);
 });
+
+test('undoes and redoes TM tape metadata', () => {
+  const state = {
+    selectedType: 'TM',
+    alphabet: ['0'],
+    tapeAlphabet: ['0', '□'],
+    blankSymbol: '□',
+    states: [],
+    transitions: [],
+  };
+  const history = createEditorHistory(state);
+  state.tapeAlphabet.push('X');
+  state.blankSymbol = 'X';
+  commitEditorHistory(history, state);
+
+  const previous = undoEditorHistory(history);
+  assert.deepEqual(previous.tapeAlphabet, ['0', '□']);
+  assert.equal(previous.blankSymbol, '□');
+
+  const next = redoEditorHistory(history);
+  assert.deepEqual(next.tapeAlphabet, ['0', '□', 'X']);
+  assert.equal(next.blankSymbol, 'X');
+});
