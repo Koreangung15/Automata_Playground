@@ -136,15 +136,19 @@ function validateTmFields(automaton) {
   if (automaton.type !== 'TM') return;
 
   validateTapeAlphabet(automaton.tapeAlphabet);
-  if (typeof automaton.blankSymbol !== 'string' ||
-      Array.from(automaton.blankSymbol).length !== 1) {
-    throw new Error('TM blank symbol must be one character.');
+  if (typeof automaton.blankSymbol !== 'string') {
+    throw new Error('TM blank symbol must be a string.');
   }
-  if (!automaton.tapeAlphabet.includes(automaton.blankSymbol)) {
-    throw new Error('TM blank symbol must belong to the tape alphabet.');
-  }
-  if (automaton.alphabet.includes(automaton.blankSymbol)) {
-    throw new Error('TM blank symbol must not belong to the input alphabet.');
+  if (automaton.blankSymbol !== '') {
+    if (Array.from(automaton.blankSymbol).length !== 1) {
+      throw new Error('TM blank symbol must be empty or one character.');
+    }
+    if (!automaton.tapeAlphabet.includes(automaton.blankSymbol)) {
+      throw new Error('TM blank symbol must belong to the tape alphabet.');
+    }
+    if (automaton.alphabet.includes(automaton.blankSymbol)) {
+      throw new Error('TM blank symbol must not belong to the input alphabet.');
+    }
   }
   const tapeSymbols = new Set(automaton.tapeAlphabet);
   if (automaton.alphabet.some((symbol) => !tapeSymbols.has(symbol))) {

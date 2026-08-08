@@ -84,6 +84,57 @@ test('round-trips TM tape metadata and operations', () => {
   assert.deepEqual(result, tmState);
 });
 
+test('round-trips UI-reachable incomplete editor states for every automaton type', () => {
+  for (const type of ['DFA', 'NFA', 'ENFA']) {
+    const incompleteState = {
+      ...editorState,
+      selectedType: type,
+      states: editorState.states.map((state) => ({ ...state, isStart: false })),
+      transitions: editorState.transitions.map((transition) => ({
+        ...transition,
+        from: null,
+        to: null,
+        symbols: [],
+      })),
+    };
+    assert.deepEqual(
+      parseAutomatonJson(serializeAutomaton(incompleteState), [type]),
+      incompleteState,
+    );
+  }
+
+  const incompletePdaState = {
+    ...pdaState,
+    stackAlphabet: [],
+    initialStackSymbol: '',
+    transitions: pdaState.transitions.map((transition) => ({
+      ...transition,
+      from: null,
+      to: null,
+      stackOperations: [],
+    })),
+  };
+  assert.deepEqual(
+    parseAutomatonJson(serializeAutomaton(incompletePdaState), ['PDA']),
+    incompletePdaState,
+  );
+
+  const incompleteTmState = {
+    ...tmState,
+    blankSymbol: '',
+    transitions: tmState.transitions.map((transition) => ({
+      ...transition,
+      from: null,
+      to: null,
+      tapeOperations: [],
+    })),
+  };
+  assert.deepEqual(
+    parseAutomatonJson(serializeAutomaton(incompleteTmState), ['TM']),
+    incompleteTmState,
+  );
+});
+
 test('rejects malformed JSON and unknown state references', () => {
   assert.throws(() => parseAutomatonJson('{', ['DFA']), /not valid JSON/);
   const document = JSON.parse(serializeAutomaton(editorState));
