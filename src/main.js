@@ -86,6 +86,7 @@ import { createAppMarkup } from './app-template.js';
 import { renderFormalDefinition } from './formal-definition.js';
 import { createActivityPanel } from './activity-panel.js';
 import { setupColumnLayout } from './column-layout.js';
+import { setupResponsiveLayout } from './responsive-layout.js';
 import {
   createPdaOperationPanel,
   formatPdaOperation,
@@ -143,6 +144,7 @@ const tmTapeViewerStatus = document.querySelector('#tm-tape-viewer-status');
 const tmComputedOutput = document.querySelector('#tm-computed-output');
 const executionResult = document.querySelector('#execution-result');
 const workspace = document.querySelector('.workspace');
+const mobilePanelNavigation = document.querySelector('.mobile-panel-nav');
 const activity = createActivityPanel({
   panel: activityPanel,
   titleElement: activityTitle,
@@ -152,6 +154,11 @@ const activity = createActivityPanel({
   actionsElement: activityActions,
   cancelButton: activityCancelButton,
   acceptButton: activityAcceptButton,
+});
+setupResponsiveLayout({
+  workspace,
+  navigation: mobilePanelNavigation,
+  activityActions,
 });
 setupColumnLayout(workspace);
 

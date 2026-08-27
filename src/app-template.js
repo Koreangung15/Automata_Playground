@@ -24,7 +24,14 @@ export function createAppMarkup(automataTypes) {
       </header>
 
       <main class="workspace">
-        <aside class="panel element-panel" aria-label="Element palette">
+        <nav class="mobile-panel-nav" role="tablist" aria-label="Workspace panels">
+          <button type="button" role="tab" data-mobile-panel="build" aria-controls="build-panel" aria-selected="true">Build</button>
+          <button type="button" role="tab" data-mobile-panel="definition" aria-controls="definition-panel" aria-selected="false" tabindex="-1">Definition</button>
+          <button type="button" role="tab" data-mobile-panel="run" aria-controls="run-panel" aria-selected="false" tabindex="-1">Run</button>
+          <button type="button" role="tab" data-mobile-panel="activity" aria-controls="activity-panel" aria-selected="false" tabindex="-1">Activity</button>
+        </nav>
+
+        <aside id="build-panel" class="panel element-panel" aria-label="Element palette">
           <h2>Elements</h2>
           <div class="palette-list">
             <div class="palette-item" draggable="true" data-tool="state">
@@ -81,7 +88,7 @@ export function createAppMarkup(automataTypes) {
             </div>
           </section>
 
-          <section class="panel-section definition-panel" aria-label="Formal automaton definition">
+          <section id="definition-panel" class="panel-section definition-panel" aria-label="Formal automaton definition">
             <div class="definition-header">
               <h2>Formal Definition</h2>
               <span id="definition-type">DFA</span>
@@ -137,7 +144,7 @@ export function createAppMarkup(automataTypes) {
 
         <div class="column-resizer" data-resizer="rightSidebar" role="separator" aria-label="Resize right sidebar" aria-orientation="vertical" tabindex="0"></div>
 
-        <aside class="panel right-sidebar" aria-label="Automaton execution">
+        <aside id="run-panel" class="panel right-sidebar" aria-label="Automaton execution">
           <section class="animation-panel" aria-label="Automaton execution">
             <h2>Execution</h2>
             <div id="execution-result" class="execution-result is-ready" role="status" aria-live="polite">

@@ -7,6 +7,16 @@ export function setupColumnLayout(workspace) {
   const columnWidths = loadColumnWidths();
 
   function applyColumnWidths(save = false) {
+    const isDesktop = workspace.dataset.layoutMode === 'desktop';
+    workspace.querySelectorAll('.column-resizer').forEach((resizer) => {
+      resizer.tabIndex = isDesktop ? 0 : -1;
+      resizer.setAttribute('aria-hidden', String(!isDesktop));
+    });
+    if (!isDesktop) {
+      workspace.style.removeProperty('--elements-width');
+      workspace.style.removeProperty('--right-sidebar-width');
+      return;
+    }
     fitColumnWidthsToWorkspace(workspace, columnWidths);
     workspace.style.setProperty('--elements-width', `${columnWidths.elements}px`);
     workspace.style.setProperty('--right-sidebar-width', `${columnWidths.rightSidebar}px`);
@@ -33,6 +43,7 @@ export function setupColumnLayout(workspace) {
 
   workspace.querySelectorAll('.column-resizer').forEach((resizer) => {
     resizer.addEventListener('pointerdown', (event) => {
+      if (workspace.dataset.layoutMode !== 'desktop') return;
       if (event.button !== 0) return;
       const initial = { ...columnWidths };
       const startX = event.clientX;
@@ -58,11 +69,13 @@ export function setupColumnLayout(workspace) {
       event.preventDefault();
     });
     resizer.addEventListener('dblclick', () => {
+      if (workspace.dataset.layoutMode !== 'desktop') return;
       const name = resizer.dataset.resizer;
       columnWidths[name] = columnDefaults[name];
       applyColumnWidths(true);
     });
     resizer.addEventListener('keydown', (event) => {
+      if (workspace.dataset.layoutMode !== 'desktop') return;
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'].includes(event.key)) {
         return;
       }

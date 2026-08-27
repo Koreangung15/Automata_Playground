@@ -23,7 +23,7 @@ body {
 
 body {
   margin: 0;
-  min-width: 1080px;
+  min-width: 0;
   overflow: hidden;
   font-size: var(--text-base);
   line-height: 1.4;
@@ -89,6 +89,7 @@ input {
 
 .app-shell {
   height: 100vh;
+  height: 100dvh;
   display: grid;
   grid-template-rows: 72px minmax(0, 1fr);
 }
@@ -156,6 +157,10 @@ input {
     var(--elements-width) 6px
     minmax(320px, 1fr) 6px
     var(--right-sidebar-width);
+}
+
+.mobile-panel-nav {
+  display: none;
 }
 
 .column-resizer {
@@ -2123,4 +2128,212 @@ marker path {
 
 .context-actions {
   justify-content: flex-end;
+}
+
+/* Narrow layouts keep the canvas mounted while switching the supporting
+   panels. The JavaScript layout mode uses the same 700/1100 boundaries that
+   are documented for the first mobile implementation. */
+.workspace[data-layout-mode="tablet"],
+.workspace[data-layout-mode="phone"] {
+  --elements-width: initial;
+  --right-sidebar-width: initial;
+}
+
+.workspace[data-layout-mode="tablet"] .mobile-panel-nav,
+.workspace[data-layout-mode="phone"] .mobile-panel-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(max-content, 1fr));
+  gap: 6px;
+  min-width: 0;
+  padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  border-bottom: 1px solid #d7dde7;
+  background: #ffffff;
+  overflow-x: auto;
+}
+
+.mobile-panel-nav button {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.mobile-panel-nav button[aria-selected="true"] {
+  border-color: #2563eb;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+.workspace[data-layout-mode="tablet"] .column-resizer,
+.workspace[data-layout-mode="phone"] .column-resizer {
+  display: none;
+}
+
+.workspace[data-layout-mode="tablet"] .element-panel,
+.workspace[data-layout-mode="tablet"] .right-sidebar,
+.workspace[data-layout-mode="phone"] .element-panel,
+.workspace[data-layout-mode="phone"] .right-sidebar {
+  display: none;
+}
+
+.workspace[data-layout-mode="tablet"][data-active-panel="build"] .element-panel,
+.workspace[data-layout-mode="tablet"][data-active-panel="definition"] .element-panel,
+.workspace[data-layout-mode="tablet"][data-active-panel="run"] .right-sidebar,
+.workspace[data-layout-mode="phone"][data-active-panel="build"] .element-panel,
+.workspace[data-layout-mode="phone"][data-active-panel="definition"] .element-panel,
+.workspace[data-layout-mode="phone"][data-active-panel="run"] .right-sidebar {
+  display: block;
+}
+
+.workspace[data-layout-mode="tablet"][data-active-panel="build"] .definition-panel,
+.workspace[data-layout-mode="phone"][data-active-panel="build"] .definition-panel {
+  display: none;
+}
+
+.workspace[data-layout-mode="tablet"][data-active-panel="definition"] .element-panel > :not(.definition-panel),
+.workspace[data-layout-mode="phone"][data-active-panel="definition"] .element-panel > :not(.definition-panel) {
+  display: none;
+}
+
+.workspace[data-layout-mode="tablet"]:not([data-active-panel="activity"]) #activity-panel,
+.workspace[data-layout-mode="phone"]:not([data-active-panel="activity"]) #activity-panel {
+  display: none;
+}
+
+.workspace[data-layout-mode="tablet"] {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 38vw);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.workspace[data-layout-mode="tablet"] .mobile-panel-nav {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.workspace[data-layout-mode="tablet"] .canvas-area {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.workspace[data-layout-mode="tablet"] .element-panel,
+.workspace[data-layout-mode="tablet"] .right-sidebar {
+  grid-column: 2;
+  grid-row: 2;
+  border-left: 1px solid #d7dde7;
+  border-right: 0;
+}
+
+.workspace[data-layout-mode="tablet"][data-active-panel="activity"] .canvas-area {
+  grid-column: 1 / -1;
+}
+
+.workspace[data-layout-mode="phone"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(280px, 52dvh) minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.workspace[data-layout-mode="phone"] .mobile-panel-nav {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.workspace[data-layout-mode="phone"] .canvas-area {
+  grid-column: 1;
+  grid-row: 2;
+  padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left));
+}
+
+.workspace[data-layout-mode="phone"] .element-panel,
+.workspace[data-layout-mode="phone"] .right-sidebar {
+  grid-column: 1;
+  grid-row: 3;
+  padding: 14px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  border-top: 1px solid #d7dde7;
+  border-right: 0;
+}
+
+.workspace[data-layout-mode="phone"][data-active-panel="activity"] .canvas-area {
+  grid-row: 2 / 4;
+}
+
+.workspace[data-layout-mode="phone"] .canvas-area,
+.workspace[data-layout-mode="tablet"] .canvas-area,
+.workspace[data-layout-mode="phone"] .panel,
+.workspace[data-layout-mode="tablet"] .panel {
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace[data-layout-mode="phone"] .canvas-header,
+.workspace[data-layout-mode="tablet"] .canvas-header {
+  gap: 10px;
+}
+
+.workspace[data-layout-mode="phone"] .canvas-status,
+.workspace[data-layout-mode="tablet"] .canvas-status {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.workspace[data-layout-mode="phone"] .activity-panel {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  margin-bottom: 0;
+}
+
+.workspace[data-layout-mode="phone"] .activity-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 1099px) {
+  .app-shell {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .topbar {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+  }
+
+  .brand,
+  .toolbar {
+    min-width: 0;
+  }
+
+  .toolbar {
+    padding-bottom: 2px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .toolbar > * {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 699px) {
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+  }
+
+  .brand h1 {
+    font-size: 16px;
+  }
+
+  .brand p {
+    display: none;
+  }
+
+  .canvas-header h2 {
+    font-size: 14px;
+  }
+
+  .canvas-status span {
+    padding: 5px 8px;
+    font-size: var(--text-sm);
+  }
 }
